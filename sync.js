@@ -57,7 +57,7 @@
       '#login-painel .lp-row{display:flex;flex-wrap:wrap;gap:.5rem}' +
       '#login-painel button{font:inherit;font-weight:600;padding:.55rem .9rem;border-radius:8px;border:1px solid var(--line,#d5ddda);background:var(--card,#fff);cursor:pointer;color:inherit}' +
       '#login-painel button.pri{background:var(--brand,#0b7a63);color:#fff;border-color:var(--brand,#0b7a63)}' +
-      '#login-painel .lp-msg{min-height:1.2em;font-size:.85rem;color:var(--erro,#b42318)}</style>' +
+      '#login-painel .lp-msg{min-height:1.2em;font-size:.85rem;color:var(--erro,#b42318)}#login-painel[hidden],#login-painel [hidden]{display:none!important}</style>' +
       '<form id="lp-form" novalidate>' +
       '<h1 id="login-titulo">Painel acadêmico · Polo 1740</h1>' +
       '<p id="lp-sub">Entre com o mesmo e-mail e senha do sistema de leads.</p>' +
