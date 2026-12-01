@@ -20,6 +20,16 @@
   let docRef = null, auth = null, db = null, carregando = null, unsubs = [];
   let alunosCb = null, alunos = null, usuario = null;
   let equipeCb = null, equipe = null;
+  /* Cópia pública só com os horários (publico/horarios), lida pelo painel dos alunos.
+     Não leva alunos, equipe nem contatos — só curso, semestre, mês, disciplina, dia, datas, horário, professor e sala. */
+  let ultimoPublico = '';
+  function publicar(rows) {
+    if (!db || !Array.isArray(rows)) return;
+    const pub = rows.map(function (r) { return { curso: r.curso || '', semestre: r.semestre || '', mes: r.mes || '', disciplina: r.disciplina || '', dia: r.dia || '', datas: r.datas || '', horario: r.horario || '', professor: r.professor || '', sala: r.sala || '' }; });
+    const j = JSON.stringify(pub); if (j === ultimoPublico) return; ultimoPublico = j;
+    const fer = (typeof window !== 'undefined' && window.Logic && window.Logic.FERIADOS) || {};
+    db.collection('publico').doc('horarios').set({ rows: pub, feriados: fer, atualizadoEm: new Date().toISOString() }).catch(function () { ultimoPublico = ''; });
+  }
 
   function configured() { return !!CONFIG; }
 
@@ -139,7 +149,7 @@
         let primeira = true;
         unsubs.push(docRef.onSnapshot(function (snap) {
           onStatus && onStatus('sincronizado');
-          if (snap.exists) onRemoto(snap.data() || {});
+          if (snap.exists) { const dd = snap.data() || {}; onRemoto(dd); publicar(dd.rows); }
           else if (primeira) {
             copiarDoAntigo().then(function (antigo) {
               const base = antigo || (estadoAtual ? estadoAtual() : {});
@@ -169,6 +179,7 @@
   function push(parcial) {
     if (!CONFIG || !docRef) return Promise.resolve(false);
     const corpo = Object.assign({}, parcial, { atualizadoEm: new Date().toISOString() });
+    if (parcial && parcial.rows) publicar(parcial.rows);
     return docRef.set(corpo, { merge: true }).then(function () { return true; }, function () { return false; });
   }
   function onAlunos(cb) { alunosCb = cb; if (alunos) cb(alunos); }

@@ -1548,8 +1548,10 @@
     Promise.all(lidos).then(function (listas) {
       const rows = [].concat.apply([], listas).map(function (r, i) { return Object.assign({ id: 'a' + (i + 1) }, r); });
       if (!rows.length) { toast('Não encontrei linhas de aulas nesse arquivo'); return; }
-      if (!confirm('Substituir as ' + S.rows.length + ' linhas atuais por ' + rows.length + ' linhas importadas?')) return;
-      S.rows = rows; persistir(); registrar('Importou planilha do calendário', rows.length + ' linhas'); render(); toast(rows.length + ' linhas importadas. Confira a aba Conferência.');
+      const somar = S.rows.length && confirm('ADICIONAR as ' + rows.length + ' linhas importadas ao calendário atual (as ' + S.rows.length + ' linhas que já existem continuam)?\n\nOK = adicionar\nCancelar = ver a opção de substituir tudo');
+      if (somar) { const base = Date.now().toString(36); S.rows = S.rows.concat(rows.map(function (r, i) { return Object.assign({}, r, { id: 'a' + base + i }); })); }
+      else { if (!confirm('SUBSTITUIR as ' + S.rows.length + ' linhas atuais por ' + rows.length + ' linhas importadas? As atuais serão apagadas.')) return; S.rows = rows; }
+      persistir(); registrar('Importou planilha do calendário', rows.length + ' linhas'); render(); toast(rows.length + ' linhas importadas. Confira a aba Conferência.');
     }).catch(function (e) { toast(e && e.message ? e.message : 'Não consegui ler o arquivo'); });
   }
   function lerMatriculas(file) {

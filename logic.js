@@ -37,7 +37,13 @@
   // fase 1 = planilha "1º Semestre" = turma que ingressou agora, em 2026.2 (está no seu 1º semestre do curso);
   // fase 2 = planilha "2º Semestre" = turma que ingressou em 2026.1 (já está no seu 2º semestre do curso).
   const COORTE = { 1: '2026.2', 2: '2026.1' };
-  function coorte(fase) { return COORTE[fase] || ''; }
+  // Com a data da aula, calcula o semestre de ingresso: semestre da aula menos (fase - 1). Ex.: aula em 2027.1, fase 3 → 2026.1.
+  function coorte(fase, isoData) {
+    if (!isoData) return COORTE[fase] || '';
+    let ano = Number(isoData.slice(0, 4)), sem = Number(isoData.slice(5, 7)) <= 6 ? 1 : 2;
+    for (let i = 1; i < (fase || 1); i++) { if (sem === 2) sem = 1; else { sem = 2; ano--; } }
+    return ano + '.' + sem;
+  }
 
   // live: dia da semana das lives (JS getDay). Terça=2, Quinta=4 (Fluxo do Semipresencial).
   const CURSOS = {
@@ -164,7 +170,7 @@
       const fase = parseInt(String(r.semestre || '').replace(/\D/g, ''), 10) || 1;
       return {
         id: r.id || ('a' + (idx + 1)), row: r,
-        curso: ci.nome, cursoCurto: ci.curto, live: ci.live, fase: fase, semestre: r.semestre || '', coorte: coorte(fase),
+        curso: ci.nome, cursoCurto: ci.curto, live: ci.live, fase: fase, semestre: r.semestre || '', coorte: coorte(fase, ds[0]),
         mes: parseMes(r.mes), mesTxt: r.mes || '',
         disc: String(r.disciplina || '').trim(), diaTxt: r.dia || '', datasTxt: r.datas || '',
         datas: ds, ini: hr ? hr.ini : null, fim: hr ? hr.fim : null, horarioTxt: r.horario || '',
@@ -213,7 +219,11 @@
   const FERIADOS = {
     '2026-01-01': 'Confraternização Universal', '2026-02-17': 'Carnaval (terça)', '2026-04-03': 'Sexta-feira Santa', '2026-04-21': 'Tiradentes',
     '2026-05-01': 'Dia do Trabalho', '2026-06-04': 'Corpus Christi', '2026-09-07': 'Independência', '2026-10-12': 'Nossa Senhora Aparecida',
-    '2026-11-02': 'Finados', '2026-11-15': 'Proclamação da República', '2026-11-20': 'Consciência Negra', '2026-12-25': 'Natal'
+    '2026-11-02': 'Finados', '2026-11-15': 'Proclamação da República', '2026-11-20': 'Consciência Negra', '2026-12-25': 'Natal',
+    // 2027 (nacionais + São Sebastião e São Jorge, do Rio)
+    '2027-01-01': 'Confraternização Universal', '2027-01-20': 'São Sebastião', '2027-02-08': 'Carnaval (segunda)', '2027-02-09': 'Carnaval (terça)', '2027-03-26': 'Sexta-feira Santa',
+    '2027-04-21': 'Tiradentes', '2027-04-23': 'São Jorge', '2027-05-01': 'Dia do Trabalho', '2027-05-27': 'Corpus Christi', '2027-09-07': 'Independência',
+    '2027-10-12': 'Nossa Senhora Aparecida', '2027-11-02': 'Finados', '2027-11-15': 'Proclamação da República', '2027-11-20': 'Consciência Negra', '2027-12-25': 'Natal'
   };
 
   function auditar(aulas) {
@@ -245,12 +255,14 @@
         const dias = a.datas.map(weekday);
         if (dias.length && dias.every(function (w) { return w >= 1 && w <= 5; }) && a.ini < 12 * 60) add(a, 'turno', 'atencao', 'Horário de manhã (' + faixa(a.ini, a.fim) + ') em dia de semana');
         if (dias.length && dias.every(function (w) { return w === 6; }) && a.ini >= 18 * 60) add(a, 'turno', 'atencao', 'Horário noturno no sábado (' + faixa(a.ini, a.fim) + ')');
-        if (dias.length && dias.every(function (w) { return w === 6; }) && a.ini >= 11 * 60 && a.ini < 18 * 60) add(a, 'turno', 'atencao', 'Sábado a partir de ' + hhmm(a.ini) + ' (o padrão é 8h–11h30)');
+        if (dias.length && dias.every(function (w) { return w === 6; }) && a.ini >= 11 * 60 && a.ini < 18 * 60 && a.ini !== 13 * 60) add(a, 'turno', 'atencao', 'Sábado a partir de ' + hhmm(a.ini) + ' (os horários são 8h–11h30 ou 13h–16h30)');
       }
       a.datas.forEach(function (d) {
         if (d > '2026-12-21' && d <= '2026-12-31') add(a, 'limite', 'atencao', fmtCurta(d) + ' passa do limite de 21/12 para as aulas de dezembro', 'A coordenação definiu que as aulas de dezembro terminam até 21/12.');
       });
-      const pad = PADRAO[a.fase] && PADRAO[a.fase][a.curso];
+      // A turma mantém o dia de quando entrou: quem entrou em 2026.2 segue o padrão da fase 1 de 2026; quem entrou em 2026.1, o da fase 2.
+      const padTurma = a.coorte === '2026.2' ? PADRAO[1] : a.coorte === '2026.1' ? PADRAO[2] : null;
+      const pad = padTurma && padTurma[a.curso];
       if (pad && a.datas.length && a.ini != null) {
         const turno = a.ini < 12 * 60 ? 'manha' : (a.ini >= 18 * 60 ? 'noite' : 'outro');
         const fora = a.datas.some(function (d) { return weekday(d) !== pad[0]; }) || turno !== pad[1];
