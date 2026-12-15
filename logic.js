@@ -31,7 +31,7 @@
   };
 
   // Salas físicas do polo disponíveis para as aulas presenciais da faculdade.
-  const SALAS = ['Sala 1', 'Sala 2', 'Sala 3', 'Sala 4', 'Sala 5', 'Sala 6', 'Laboratório'];
+  const SALAS = ['Sala 4', 'Sala 5', 'Sala 6', 'Laboratório', 'Quadra do clube'];
 
   // Rótulo do semestre de ingresso da turma, a partir da fase. O calendário cobre ago–dez/2026:
   // fase 1 = planilha "1º Semestre" = turma que ingressou agora, em 2026.2 (está no seu 1º semestre do curso);
@@ -297,7 +297,7 @@
       const txt = lados.map(function (l) { return '"' + l.disc + '" (' + l.cursos.join(', ') + ')'; }).join(' e ');
       add(porId[c.ids[0]], 'conflito-prof', 'erro', c.prof + ' está em duas aulas ao mesmo tempo em ' + fmtCurta(c.d) + ': ' + txt, 'Troque o professor ou o horário de uma delas.', { aulaIds: c.ids, lados: lados, aulaTxt: c.prof + ' em duas aulas ao mesmo tempo', iso: c.d, fim: c.d });
     });
-    // Salas: o polo tem 3 salas para a faculdade (sala 4, sala 5, laboratório). Cada "aula física" (aula
+    // Salas: o polo tem estas salas para a faculdade: sala 4, sala 5, sala 6, laboratório e quadra do clube. Cada "aula física" (aula
     // conjunta de vários cursos conta como uma só) ocupa uma sala; duas aulas físicas diferentes não podem
     // ficar na mesma sala no mesmo horário, e não pode haver mais aulas simultâneas do que salas.
     const porDia = {};
