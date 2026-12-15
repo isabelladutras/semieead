@@ -8,7 +8,7 @@
 
   /* ---------- Armazenamento local (por navegador) + sincronização opcional entre navegadores ---------- */
   const Sync = window.Sync || { configured: function () { return false; }, init: function () {}, push: function () { return Promise.resolve(false); } };
-  const CHAVES_SYNC = ['rows', 'contatos', 'pend', 'prat', 'status', 'tarefas', 'cfg', 'aulaChk', 'matriculas', 'turmaCfg', 'log', 'pratItens', 'ignorados', 'ocorrencias', 'estoque', 'afazeres', 'provas', 'materiaisChk'];
+  const CHAVES_SYNC = ['rows', 'contatos', 'pend', 'prat', 'status', 'tarefas', 'cfg', 'aulaChk', 'matriculas', 'turmaCfg', 'log', 'pratItens', 'ignorados', 'ocorrencias', 'estoque', 'afazeres', 'provas', 'materiaisChk', 'mural'];
   const LS = {
     get: function (k, def) { try { const v = localStorage.getItem('sp1740.' + k); return v == null ? def : JSON.parse(v); } catch (e) { return def; } },
     set: function (k, v) {
@@ -44,7 +44,8 @@
     estoque: LS.get('estoque', null) || (DATA.estoque || []).map(function (e) { return Object.assign({}, e); }),
     afazeres: LS.get('afazeres', null) || (DATA.afazeres || []).map(function (t) { return Object.assign({}, t); }),
     provas: LS.get('provas', []),
-    materiaisChk: LS.get('materiaisChk', {})
+    materiaisChk: LS.get('materiaisChk', {}),
+    mural: LS.get('mural', [])
   };
   const V = {
     alunos: null, aCurso: '', aCoorte: '', aRisco: false, aBusca: '', view: 'semana', semana: L.mondayOf(HOJE), mes: YM_HOJE, mesRot: YM_HOJE, fCurso: '', fProf: '', passado: false, pratPassado: false, verIgnorados: false, ocorAba: 'abertas', tarefaAba: 'hoje', tarefaView: 'lista', tarefaMes: YM_HOJE, equipe: [], equipeSaindo: '', equipeSenhaPara: '', equipeSenhaMsg: '', msgs: [], msgTel: '', syncStatus: 'sem-config', provaVerData: '', provaPassadas: false,
@@ -121,6 +122,7 @@
     permanencia: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="m9 12 2 2 4-4"/>',
     linksUteis: '<path d="M10 14a4 4 0 0 0 5.7 0l2.6-2.6a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0L5.7 12.6a4 4 0 0 0 5.7 5.7l1-1"/>',
     ocorrencias: '<path d="M12 9v4M12 16.5v.01"/><path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+    mural: '<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 9h10M7 13h6"/><path d="m9 18-2 3M15 18l2 3"/>',
     estoque: '<path d="M3 7l9-4 9 4-9 4-9-4Z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/>',
     provas: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/><path d="m9 15 2 2 4-4"/>',
     afazeres: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/><path d="m8 15 2.5 2.5L16 12"/>',
@@ -134,7 +136,7 @@
     { id: 'semana', nome: 'Semana' }, { id: 'calendario', nome: 'Calendário' }, { id: 'professores', nome: 'Professores' }, { id: 'provas', nome: 'Provas' },
     { id: 'alunos', nome: 'Alunos' },
     { id: 'conferencia', nome: 'Conferência' }, { id: 'rotina', nome: 'Rotina do mês' }, { id: 'praticas', nome: 'Práticas EAD' },
-    { id: 'ocorrencias', nome: 'Ocorrências' }, { id: 'estoque', nome: 'Estoque' }, { id: 'afazeres', nome: 'Tarefas' }, { id: 'materiais', nome: 'Materiais' }, { id: 'onde', nome: 'Onde está' },
+    { id: 'ocorrencias', nome: 'Ocorrências' }, { id: 'estoque', nome: 'Estoque' }, { id: 'afazeres', nome: 'Tarefas' }, { id: 'materiais', nome: 'Materiais' }, { id: 'mural', nome: 'Mural de recados' }, { id: 'onde', nome: 'Onde está' },
     { id: 'buscar', nome: 'Buscar' }, { id: 'guia', nome: 'Guia rápido' }, { id: 'dados', nome: 'Dados' }
   ];
   // Links externos fixos do dia a dia da coordenação (abrem em outra aba; não fazem parte da navegação por hash).
@@ -1424,6 +1426,7 @@
       '<dt>Semestre</dt><dd>' + esc(a0.semestre) + ' · ' + esc(a0.mesTxt.toLowerCase()) + '</dd>' +
       '<dt>Turma (ingresso)</dt><dd>' + g.coortes.map(function (c) { return '<span class="chip coorte">' + esc(c) + '</span>'; }).join(' ') + '</dd>' +
       '<dt>Sala</dt><dd>' + (g.sala ? esc(g.sala) : '<span class="muted">Sem sala definida</span>') + '</dd>' +
+      (g.obs ? '<dt>Observação</dt><dd>' + esc(g.obs) + ' <span class="muted small">(aparece pros alunos)</span></dd>' : '') +
       '<dt>Materiais</dt><dd><a href="' + L.LINKS.portal + '" target="_blank" rel="noopener">Abrir portal de materiais</a> e procurar a disciplina</dd></dl>' +
       (iss.length ? '<div class="alertas">' + iss.map(function (i) { return '<div class="' + i.sev + '"><b>' + (i.sev === 'erro' ? 'Erro: ' : 'Atenção: ') + '</b>' + esc(i.msg) + '</div>'; }).join('') + '</div>' : '') +
       '<fieldset><legend>Checklist da aula</legend>' + AULA_CHK.map(function (c) {
@@ -1462,6 +1465,7 @@
       '<div><label for="e-mes">Mês de referência</label><select id="e-mes">' + L.MESES.map(function (m, i) { return '<option value="' + (i + 1) + '"' + (i + 1 === mesSel ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></div>' +
       (novo ? '<div><label for="e-sem">Semestre</label><select id="e-sem">' + SEMESTRES.map(function (s) { return '<option>' + s + '</option>'; }).join('') + '</select></div>' : '') +
       '<div><label for="e-sala">Sala</label><select id="e-sala"><option value="">A definir</option>' + L.SALAS.map(function (s) { return '<option' + (a && a.sala === s ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="largo"><label for="e-obs">Observação para os alunos (opcional)</label><textarea id="e-obs" rows="2" placeholder="Ex.: Aula da quarta passou para quinta por causa do feriado.">' + esc(a ? a.obs || '' : '') + '</textarea><small class="muted">Aparece ao lado da aula no painel dos alunos. Use quando precisar trocar o dia original (feriado, reposição…).</small></div>' +
       '</div>' +
       (ids.length > 1 ? '<label class="check"><input type="checkbox" id="e-todos" checked>Aplicar a todos os cursos desta aula (' + ids.length + ': ' + esc(ids.map(function (id) { return D.porId[id].cursoCurto; }).join(', ')) + ')</label>' : '') +
       '<p class="muted small">O dia da semana é preenchido sozinho a partir da data do 1º encontro. Depois de salvar, confira a aba Conferência.</p></div>' +
@@ -1480,15 +1484,16 @@
     const mes = L.MESES[Number($('#e-mes').value) - 1].toUpperCase();
     const prof = $('#e-prof').value.trim();
     const sala = $('#e-sala') ? $('#e-sala').value : '';
+    const obs = $('#e-obs') ? $('#e-obs').value.trim() : '';
     const dia = L.DIAS[L.weekday(d1)];
     if (novo) {
-      S.rows.push({ id: 'n' + Date.now().toString(36), curso: $('#e-curso').value, semestre: $('#e-sem').value, mes: mes, disciplina: disc, dia: dia, datas: datas, horario: horario, professor: prof, sala: sala });
+      S.rows.push({ id: 'n' + Date.now().toString(36), curso: $('#e-curso').value, semestre: $('#e-sem').value, mes: mes, disciplina: disc, dia: dia, datas: datas, horario: horario, professor: prof, sala: sala, obs: obs });
     } else {
       const todos = $('#e-todos'), alvo = (todos && !todos.checked) ? [primary] : ids;
       alvo.forEach(function (id) {
         const r = S.rows.find(function (x) { return x.id === id; }); if (!r) return;
         const mudouDatas = r.datas.replace(/\s+/g, ' ').trim() !== datas;
-        r.disciplina = disc; r.datas = datas; r.horario = horario; r.mes = mes; r.professor = prof; r.sala = sala;
+        r.disciplina = disc; r.datas = datas; r.horario = horario; r.mes = mes; r.professor = prof; r.sala = sala; r.obs = obs;
         if (mudouDatas || !r.dia) r.dia = dia;
       });
     }
@@ -1507,6 +1512,8 @@
       '<div><label for="p-hora">Horário</label><input type="text" id="p-hora" placeholder="9h às 12h" value="' + esc(p ? p.hora || '' : '') + '"></div>' +
       '<div><label for="p-semestre">Semestre do curso</label><input type="text" id="p-semestre" placeholder="3º semestre" value="' + esc(p ? p.semestre || '' : '') + '"></div>' +
       '<div><label for="p-prof">Professor padrão</label><input type="text" id="p-prof" list="lista-profs" value="' + esc(p ? p.prof || '' : '') + '"><datalist id="lista-profs">' + D.profs.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist></div>' +
+      '<div><label for="p-sala">Sala</label><select id="p-sala"><option value="">A definir</option>' + L.SALAS.map(function (x) { return '<option' + (p && p.sala === x ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="largo"><label for="p-obs">Observação para os alunos (opcional)</label><textarea id="p-obs" rows="2" placeholder="Ex.: Encontro passou de sábado para domingo por causa do feriado.">' + esc(p ? p.obs || '' : '') + '</textarea><small class="muted">Aparece no painel dos alunos, na turma Práticas EAD.</small></div>' +
       '<div class="largo"><label for="p-video">Link do vídeo de capacitação</label><input type="text" id="p-video" value="' + esc(p ? p.video || '' : '') + '"></div>' +
       '<div class="largo"><label for="p-pap">Link do PAP (material da prática)</label><input type="text" id="p-pap" value="' + esc(p ? p.pap || '' : '') + '"></div>' +
       '<div class="largo"><label for="p-sede">A UniFECAF envia (um item por linha)</label><textarea id="p-sede" style="min-height:5rem">' + esc((p && p.sede || []).join('\n')) + '</textarea></div>' +
@@ -1521,7 +1528,7 @@
     const tema = $('#p-tema').value.trim(); if (!tema) { toast('Informe o tema da prática'); return; }
     const data = $('#p-data').value; if (!data) { toast('Informe a data do encontro'); return; }
     const campos = {
-      tema: tema, data: data, hora: $('#p-hora').value.trim(), semestre: $('#p-semestre').value.trim(), prof: $('#p-prof').value.trim(),
+      tema: tema, data: data, hora: $('#p-hora').value.trim(), semestre: $('#p-semestre').value.trim(), prof: $('#p-prof').value.trim(), sala: $('#p-sala').value, obs: $('#p-obs').value.trim(),
       video: $('#p-video').value.trim(), pap: $('#p-pap').value.trim(),
       sede: $('#p-sede').value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean),
       polo: $('#p-polo').value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean)
@@ -1535,6 +1542,49 @@
     LS.set('pratItens', S.pratItens);
     registrar(novo ? 'Criou prática EAD' : 'Editou prática EAD', tema + ' · ' + L.fmtCurta(data));
     fecharDlg(); render(); toast('Prática salva' + (Sync.configured() ? '' : ' neste navegador'));
+  }
+
+  /* ---------- Mural de recados (aparece no painel dos alunos) ---------- */
+  function recadoAtivo(r) { return !r.ate || r.ate >= HOJE; }
+  function viewMural() {
+    const todos = (S.mural || []).slice().sort(function (a, b) {
+      return (b.fixado ? 1 : 0) - (a.fixado ? 1 : 0) || String(b.criadoEm || '').localeCompare(String(a.criadoEm || ''));
+    });
+    const cards = todos.map(function (r) {
+      const ativo = recadoAtivo(r);
+      return '<article class="pitem ' + (!ativo ? '' : (r.fixado ? 'atencao' : 'ok')) + '"><div><h3>' + (r.fixado ? '📌 ' : '') + esc(r.titulo || 'Recado') + (ativo ? '' : ' <span class="chip">encerrado</span>') + '</h3>' +
+        (r.texto ? '<p style="white-space:pre-line;margin:.3rem 0">' + esc(r.texto) + '</p>' : '') +
+        '<div class="meta">' + (r.criadoEm ? 'Publicado em ' + esc(L.fmtCurta(r.criadoEm.slice(0, 10))) : '') + (r.autor ? ' por ' + esc(r.autor) : '') + (r.ate ? ' · aparece até ' + esc(L.fmtCurta(r.ate)) : ' · sem data para sair') + '</div></div>' +
+        '<div class="acoes"><button type="button" class="btn sm" data-act="recado-fixar" data-id="' + esc(r.id) + '">' + (r.fixado ? 'Desafixar' : 'Fixar no topo') + '</button>' +
+        '<button type="button" class="btn sm" data-act="editar-recado" data-id="' + esc(r.id) + '">Editar</button></div></article>';
+    }).join('');
+    return '<div class="topo"><div><h1>Mural de recados</h1><p>Avisos que aparecem no topo do painel de horários dos alunos (feriado, mudança de sala, prova, evento…). Quem estiver fixado fica sempre em cima; com data de saída, o recado some sozinho.</p></div>' +
+      '<div class="acoes nav-sem"><button type="button" class="btn primario" data-act="novo-recado">Novo recado</button></div></div>' +
+      '<div class="pend">' + (cards || '<div class="vazio">Nenhum recado ainda. Clique em "Novo recado" pra publicar o primeiro.</div>') + '</div>';
+  }
+  function abrirEditarRecado(id) {
+    const novo = !id, r = novo ? null : S.mural.find(function (x) { return x.id === id; });
+    if (!novo && !r) return;
+    abrirDlg(cabDlg(novo ? 'Novo recado' : 'Editar recado', 'Aparece no painel dos alunos') +
+      '<div class="corpo" data-id="' + esc(id || '') + '" id="form-recado"><div class="campos">' +
+      '<div class="largo"><label for="r-titulo">Título</label><input type="text" id="r-titulo" maxlength="90" value="' + esc(r ? r.titulo || '' : '') + '"></div>' +
+      '<div class="largo"><label for="r-texto">Recado</label><textarea id="r-texto" rows="4">' + esc(r ? r.texto || '' : '') + '</textarea></div>' +
+      '<div><label for="r-ate">Mostrar até (opcional)</label><input type="date" id="r-ate" value="' + esc(r ? r.ate || '' : '') + '"></div>' +
+      '<div><label class="check" style="margin-top:1.7rem"><input type="checkbox" id="r-fixado"' + (r && r.fixado ? ' checked' : '') + '> Fixar no topo</label></div>' +
+      '</div></div>' +
+      '<footer><button type="button" class="btn primario" data-act="salvar-recado">Publicar</button>' + (novo ? '' : '<button type="button" class="btn perigo" data-act="excluir-recado">Apagar</button>') + '<button type="button" class="btn fim" data-act="fechar">Cancelar</button></footer></div>');
+  }
+  function salvarRecado() {
+    const f = $('#form-recado'); if (!f) return;
+    const id = f.dataset.id, novo = !id;
+    const titulo = $('#r-titulo').value.trim(), texto = $('#r-texto').value.trim();
+    if (!titulo && !texto) { toast('Escreva o título ou o recado'); return; }
+    const campos = { titulo: titulo, texto: texto, ate: $('#r-ate').value, fixado: $('#r-fixado').checked };
+    if (novo) S.mural.push(Object.assign({ id: 'rc' + Date.now().toString(36), criadoEm: new Date().toISOString(), autor: autorAtual() }, campos));
+    else { const r = S.mural.find(function (x) { return x.id === id; }); if (!r) return; Object.assign(r, campos); }
+    LS.set('mural', S.mural);
+    registrar(novo ? 'Publicou recado no mural' : 'Editou recado do mural', titulo || texto.slice(0, 40));
+    fecharDlg(); render(); toast('Recado publicado' + (Sync.configured() ? '' : ' (só neste navegador — a sincronização não está ativa)'));
   }
 
   /* ---------- Importar / exportar ---------- */
@@ -1576,7 +1626,7 @@
     baixar('calendario-polo-1740.xlsx', XLSX.write(wb, { type: 'array', bookType: 'xlsx' }), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   }
   function backup() {
-    baixar('backup-painel-1740.json', JSON.stringify({ versao: 1, rows: S.rows, contatos: S.contatos, status: S.status, tarefas: S.tarefas, cfg: S.cfg, pend: S.pend, prat: S.prat, pratItens: S.pratItens, ocorrencias: S.ocorrencias, estoque: S.estoque, afazeres: S.afazeres, provas: S.provas, materiaisChk: S.materiaisChk }, null, 1), 'application/json');
+    baixar('backup-painel-1740.json', JSON.stringify({ versao: 1, rows: S.rows, contatos: S.contatos, status: S.status, tarefas: S.tarefas, cfg: S.cfg, pend: S.pend, prat: S.prat, pratItens: S.pratItens, ocorrencias: S.ocorrencias, estoque: S.estoque, afazeres: S.afazeres, provas: S.provas, materiaisChk: S.materiaisChk, mural: S.mural }, null, 1), 'application/json');
   }
 
   /* ---------- Ações ---------- */
@@ -1797,6 +1847,18 @@
     'mat-sub': function (el) { V.matSub = el.dataset.sub; render(); },
     'mat-fase': function (el) { V.matFase = el.dataset.fase ? Number(el.dataset.fase) : null; V.matDisc = ''; render(); },
     'novo-afazer': function () { abrirEditarAfazer(null); },
+    'novo-recado': function () { abrirEditarRecado(null); },
+    'editar-recado': function (el) { abrirEditarRecado(el.dataset.id); },
+    'salvar-recado': salvarRecado,
+    'excluir-recado': function () {
+      const f = $('#form-recado'); if (!f) return;
+      const id = f.dataset.id; if (!confirm('Apagar este recado? Ele some do painel dos alunos.')) return;
+      const r = S.mural.find(function (x) { return x.id === id; });
+      S.mural = S.mural.filter(function (x) { return x.id !== id; }); LS.set('mural', S.mural);
+      if (r) registrar('Apagou recado do mural', r.titulo || '');
+      fecharDlg(); render(); toast('Recado apagado');
+    },
+    'recado-fixar': function (el) { const r = S.mural.find(function (x) { return x.id === el.dataset.id; }); if (!r) return; r.fixado = !r.fixado; LS.set('mural', S.mural); render(); },
     'novo-afazer-dia': function (el) { abrirEditarAfazer(null, el.dataset.iso); },
     'editar-afazer': function (el) { abrirEditarAfazer(el.dataset.id); },
     'tarefa-view': function (el) { V.tarefaView = el.dataset.view === 'calendario' ? 'calendario' : 'lista'; render(); },
@@ -1904,7 +1966,7 @@
         const b = JSON.parse(t); if (!b || !Array.isArray(b.rows)) throw new Error('Arquivo de backup inválido');
         if (!confirm('Substituir os dados deste navegador pelo backup?')) return;
         S.rows = b.rows; S.contatos = b.contatos || {}; S.status = b.status || {}; S.tarefas = b.tarefas || {}; S.cfg = Object.assign(S.cfg, b.cfg || {}); if (b.pend) { S.pend = b.pend; LS.set('pend', S.pend); } if (b.prat) { S.prat = b.prat; LS.set('prat', S.prat); } if (b.pratItens) { S.pratItens = b.pratItens; LS.set('pratItens', S.pratItens); }
-        if (b.ocorrencias) { S.ocorrencias = b.ocorrencias; LS.set('ocorrencias', S.ocorrencias); } if (b.estoque) { S.estoque = b.estoque; LS.set('estoque', S.estoque); } if (b.afazeres) { S.afazeres = b.afazeres; LS.set('afazeres', S.afazeres); } if (b.provas) { S.provas = b.provas; LS.set('provas', S.provas); }
+        if (b.ocorrencias) { S.ocorrencias = b.ocorrencias; LS.set('ocorrencias', S.ocorrencias); } if (b.estoque) { S.estoque = b.estoque; LS.set('estoque', S.estoque); } if (b.afazeres) { S.afazeres = b.afazeres; LS.set('afazeres', S.afazeres); } if (b.provas) { S.provas = b.provas; LS.set('provas', S.provas); } if (b.mural) { S.mural = b.mural; LS.set('mural', S.mural); }
         LS.set('contatos', S.contatos); LS.set('status', S.status); LS.set('tarefas', S.tarefas); LS.set('cfg', S.cfg); persistir(); render(); toast('Backup carregado');
       }).catch(function (err) { toast(err.message || 'Não consegui ler o backup'); }); el.value = ''; return;
     }
@@ -1923,7 +1985,7 @@
   });
 
   /* ---------- Render e rotas ---------- */
-  const RENDER = { semana: viewSemana, calendario: viewCalendario, professores: viewProfessores, conferencia: viewConferencia, rotina: viewRotina, praticas: viewPraticas, ocorrencias: viewOcorrencias, provas: viewProvas, estoque: viewEstoque, afazeres: viewAfazeres, materiais: viewMateriais, onde: viewOnde, buscar: viewBusca, guia: viewGuia, dados: viewDados, alunos: viewAlunos };
+  const RENDER = { semana: viewSemana, calendario: viewCalendario, professores: viewProfessores, conferencia: viewConferencia, rotina: viewRotina, praticas: viewPraticas, ocorrencias: viewOcorrencias, provas: viewProvas, estoque: viewEstoque, afazeres: viewAfazeres, materiais: viewMateriais, mural: viewMural, onde: viewOnde, buscar: viewBusca, guia: viewGuia, dados: viewDados, alunos: viewAlunos };
   function banner() {
     if (Sync.configured()) return '';
     const rascunho = LS.get('rows', null), base = LS.get('rowsBase', '');
@@ -2011,6 +2073,19 @@
     const o = {}; CHAVES_SYNC.forEach(function (k) { o[k] = S[k]; }); return o;
   }
 
+  /* Cópia pública (painel dos alunos): aulas do calendário + encontros de Práticas EAD (turma própria) + mural. */
+  function linhasPublicas() {
+    const base = S.rows.slice(), P = DATA.praticas || {};
+    (S.pratItens || []).forEach(function (p) {
+      if (!p.data) return;
+      const st = (S.prat && S.prat[p.id]) || {};
+      base.push({ curso: 'Práticas EAD', semestre: p.semestre || '', mes: L.MESES[Number(p.data.slice(5, 7)) - 1].toUpperCase(), disciplina: P.curso ? p.tema + ' · ' + P.curso : p.tema, dia: L.DIAS[L.weekday(p.data)], datas: L.fmtBR(p.data), horario: p.hora || '', professor: st.prof || p.prof || '', sala: p.sala || '', obs: p.obs || '' });
+    });
+    return base;
+  }
+  if (Sync.definirPublico) Sync.definirPublico(function () {
+    return { rows: linhasPublicas(), mural: (S.mural || []).filter(recadoAtivo).map(function (r) { return { id: r.id, titulo: r.titulo || '', texto: r.texto || '', fixado: !!r.fixado, ate: r.ate || '', criadoEm: r.criadoEm || '' }; }) };
+  });
   recalc();
   Sync.init(aplicarRemoto, function (status) { V.syncStatus = status; render(); }, estadoAtual);
   if (Sync.onAlunos) Sync.onAlunos(function (lista) { V.alunos = lista; if (V.view === 'alunos' || V.view === 'dados') render(); });

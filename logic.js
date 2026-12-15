@@ -31,7 +31,7 @@
   };
 
   // Salas físicas do polo disponíveis para as aulas presenciais da faculdade.
-  const SALAS = ['Sala 1', 'Sala 2', 'Sala 3', 'Sala 4', 'Sala 5', 'Laboratório'];
+  const SALAS = ['Sala 1', 'Sala 2', 'Sala 3', 'Sala 4', 'Sala 5', 'Sala 6', 'Laboratório'];
 
   // Rótulo do semestre de ingresso da turma, a partir da fase. O calendário cobre ago–dez/2026:
   // fase 1 = planilha "1º Semestre" = turma que ingressou agora, em 2026.2 (está no seu 1º semestre do curso);
@@ -60,7 +60,8 @@
     'educacao fisica': { nome: 'Educação Física', curto: 'EF', live: 2 },
     'pedagogia': { nome: 'Pedagogia', curto: 'Pedagogia', live: 4 },
     'psicopedagogia': { nome: 'Psicopedagogia', curto: 'Psicoped.', live: 4 },
-    'servico social': { nome: 'Serviço Social', curto: 'Serv. Social', live: 4 }
+    'servico social': { nome: 'Serviço Social', curto: 'Serv. Social', live: 4 },
+    'praticas ead': { nome: 'Práticas EAD', curto: 'Prát. EAD', live: 2 }
   };
 
   const PROF_ALIAS = { marcelo: 'Marcelo', marcos: 'Marcos', michelle: 'Michele', michele: 'Michele', olavo: 'Olavo', rafael: 'Rafael', vitor: 'Vitor', victor: 'Vitor', fabricio: 'Fabrício' };
@@ -174,17 +175,17 @@
         mes: parseMes(r.mes), mesTxt: r.mes || '',
         disc: String(r.disciplina || '').trim(), diaTxt: r.dia || '', datasTxt: r.datas || '',
         datas: ds, ini: hr ? hr.ini : null, fim: hr ? hr.fim : null, horarioTxt: r.horario || '',
-        prof: profCanon(r.professor), sala: String(r.sala || '').trim()
+        prof: profCanon(r.professor), sala: String(r.sala || '').trim(), obs: String(r.obs || '').trim()
       };
     });
   }
-  function toRows(aulas) { return aulas.map(function (a) { const o = {}; COLS.forEach(function (c) { o[c] = a.row[c] || ''; }); if (a.row.id) o.id = a.row.id; return o; }); }
+  function toRows(aulas) { return aulas.map(function (a) { const o = {}; COLS.forEach(function (c) { o[c] = a.row[c] || ''; }); if (a.row.obs) o.obs = a.row.obs; if (a.row.id) o.id = a.row.id; return o; }); }
 
   function eventos(aulas) {
     const ev = [];
     aulas.forEach(function (a) {
       a.datas.forEach(function (d, i) {
-        ev.push({ aulaId: a.id, iso: d, n: i + 1, curso: a.curso, cursoCurto: a.cursoCurto, disc: a.disc, prof: a.prof, ini: a.ini, fim: a.fim, fase: a.fase, coorte: a.coorte, mes: a.mes, sala: a.sala });
+        ev.push({ aulaId: a.id, iso: d, n: i + 1, curso: a.curso, cursoCurto: a.cursoCurto, disc: a.disc, prof: a.prof, ini: a.ini, fim: a.fim, fase: a.fase, coorte: a.coorte, mes: a.mes, sala: a.sala, obs: a.obs });
       });
     });
     return ev.sort(function (x, y) { return x.iso < y.iso ? -1 : x.iso > y.iso ? 1 : ((x.ini || 0) - (y.ini || 0)); });
@@ -194,12 +195,13 @@
     const map = new Map();
     evs.forEach(function (e) {
       const key = [e.iso, e.ini, e.fim, norm(e.disc), e.prof].join('|');
-      if (!map.has(key)) map.set(key, { key: key, iso: e.iso, ini: e.ini, fim: e.fim, disc: e.disc, prof: e.prof, n: e.n, cursos: [], cursosCurto: [], aulaIds: [], fases: [], coortes: [], sala: e.sala || '' });
+      if (!map.has(key)) map.set(key, { key: key, iso: e.iso, ini: e.ini, fim: e.fim, disc: e.disc, prof: e.prof, n: e.n, cursos: [], cursosCurto: [], aulaIds: [], fases: [], coortes: [], sala: e.sala || '', obs: e.obs || '' });
       const g = map.get(key);
       if (g.cursos.indexOf(e.curso) < 0) { g.cursos.push(e.curso); g.cursosCurto.push(e.cursoCurto); }
       g.aulaIds.push(e.aulaId); if (g.fases.indexOf(e.fase) < 0) g.fases.push(e.fase);
       if (e.coorte && g.coortes.indexOf(e.coorte) < 0) g.coortes.push(e.coorte);
       if (!g.sala && e.sala) g.sala = e.sala;
+      if (!g.obs && e.obs) g.obs = e.obs;
     });
     return Array.from(map.values()).sort(function (x, y) { return x.iso < y.iso ? -1 : x.iso > y.iso ? 1 : ((x.ini || 0) - (y.ini || 0)); });
   }

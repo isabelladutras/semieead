@@ -22,13 +22,28 @@
   let equipeCb = null, equipe = null;
   /* Cópia pública só com os horários (publico/horarios), lida pelo painel dos alunos.
      Não leva alunos, equipe nem contatos — só curso, semestre, mês, disciplina, dia, datas, horário, professor e sala. */
-  let ultimoPublico = '';
-  function publicar(rows) {
-    if (!db || !Array.isArray(rows)) return;
-    const pub = rows.map(function (r) { return { curso: r.curso || '', semestre: r.semestre || '', mes: r.mes || '', disciplina: r.disciplina || '', dia: r.dia || '', datas: r.datas || '', horario: r.horario || '', professor: r.professor || '', sala: r.sala || '' }; });
-    const j = JSON.stringify(pub); if (j === ultimoPublico) return; ultimoPublico = j;
-    const fer = (typeof window !== 'undefined' && window.Logic && window.Logic.FERIADOS) || {};
-    db.collection('publico').doc('horarios').set({ rows: pub, feriados: fer, atualizadoEm: new Date().toISOString() }).catch(function () { ultimoPublico = ''; });
+  let ultimoPublico = '', ultimoMural = '', fontePublica = null;
+  /* app.js informa de onde tirar o que vai pra cópia pública (aulas + Práticas EAD + mural). */
+  function definirPublico(fn) { fontePublica = fn; }
+  function publicar(rowsAvulsas) {
+    if (!db) return;
+    const fonte = fontePublica ? fontePublica() : { rows: rowsAvulsas, mural: null };
+    const rows = fonte.rows;
+    if (!Array.isArray(rows)) return;
+    const pub = rows.map(function (r) { return { curso: r.curso || '', semestre: r.semestre || '', mes: r.mes || '', disciplina: r.disciplina || '', dia: r.dia || '', datas: r.datas || '', horario: r.horario || '', professor: r.professor || '', sala: r.sala || '', obs: r.obs || '' }; });
+    const j = JSON.stringify(pub);
+    if (j !== ultimoPublico) {
+      ultimoPublico = j;
+      const fer = (typeof window !== 'undefined' && window.Logic && window.Logic.FERIADOS) || {};
+      db.collection('publico').doc('horarios').set({ rows: pub, feriados: fer, atualizadoEm: new Date().toISOString() }).catch(function () { ultimoPublico = ''; });
+    }
+    if (Array.isArray(fonte.mural)) {
+      const jm = JSON.stringify(fonte.mural);
+      if (jm !== ultimoMural) {
+        ultimoMural = jm;
+        db.collection('publico').doc('mural').set({ recados: fonte.mural, atualizadoEm: new Date().toISOString() }).catch(function () { ultimoMural = ''; });
+      }
+    }
   }
 
   function configured() { return !!CONFIG; }
@@ -70,27 +85,14 @@
       '#login-painel .lp-msg{min-height:1.2em;font-size:.85rem;color:var(--erro,#b42318)}#login-painel[hidden],#login-painel [hidden]{display:none!important}</style>' +
       '<form id="lp-form" novalidate>' +
       '<h1 id="login-titulo">Painel acadêmico · Polo 1740</h1>' +
-      '<p id="lp-sub">Entre com o mesmo e-mail e senha do sistema de leads.</p>' +
+      '<p id="lp-sub">Entre com o e-mail e a senha que a Isabella criou para você.</p>' +
       '<label>E-mail<input type="email" id="lp-email" autocomplete="username" required></label>' +
       '<label>Senha<input type="password" id="lp-senha" autocomplete="current-password" required minlength="6"></label>' +
-      '<label id="lp-conf-box" hidden>Repita a senha<input type="password" id="lp-conf" autocomplete="new-password" minlength="6"></label>' +
       '<div class="lp-row"><button type="submit" class="pri" id="lp-btn">Entrar</button><button type="button" id="lp-reset">Esqueci minha senha</button></div>' +
       '<div class="lp-msg" id="lp-msg" aria-live="polite"></div>' +
-      '<p><button type="button" id="lp-toggle">Primeiro acesso: criar minha senha</button></p>' +
       '</form>';
     document.body.appendChild(el);
-    let primeiro = false;
     const msg = function (t) { document.getElementById('lp-msg').textContent = t || ''; };
-    const modo = function (pa) {
-      primeiro = pa;
-      document.getElementById('lp-conf-box').hidden = !pa;
-      document.getElementById('lp-reset').hidden = pa;
-      document.getElementById('lp-btn').textContent = pa ? 'Criar senha e entrar' : 'Entrar';
-      document.getElementById('lp-toggle').textContent = pa ? 'Já tenho senha: voltar para Entrar' : 'Primeiro acesso: criar minha senha';
-      document.getElementById('lp-sub').textContent = pa ? 'Use o e-mail que a Isabella cadastrou na Equipe e crie sua senha (mínimo 6 caracteres).' : 'Entre com o mesmo e-mail e senha do sistema de leads.';
-      msg('');
-    };
-    document.getElementById('lp-toggle').addEventListener('click', function () { modo(!primeiro); });
     document.getElementById('lp-reset').addEventListener('click', function () {
       const em = document.getElementById('lp-email').value.trim();
       if (!em) { msg('Digite seu e-mail acima e clique de novo.'); return; }
@@ -99,15 +101,6 @@
     document.getElementById('lp-form').addEventListener('submit', function (e) {
       e.preventDefault();
       const em = document.getElementById('lp-email').value.trim(), se = document.getElementById('lp-senha').value;
-      if (primeiro) {
-        if (se.length < 6) { msg('A senha precisa ter pelo menos 6 caracteres.'); return; }
-        if (se !== document.getElementById('lp-conf').value) { msg('As duas senhas não estão iguais.'); return; }
-        msg('Criando sua senha…');
-        auth.createUserWithEmailAndPassword(em, se).then(function () { msg(''); }, function (err) {
-          msg(err.code === 'auth/email-already-in-use' ? 'Esse e-mail já tem senha. Volte para Entrar ou use Esqueci minha senha.' : err.code === 'auth/invalid-email' ? 'E-mail inválido.' : 'Não foi possível criar a senha. Verifique a internet.');
-        });
-        return;
-      }
       msg('Entrando…');
       auth.signInWithEmailAndPassword(em, se).then(function () { msg(''); }, function (err) {
         msg(['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/invalid-email'].indexOf(err.code) >= 0 ? 'E-mail ou senha incorretos.' : err.code === 'auth/too-many-requests' ? 'Muitas tentativas. Espere alguns minutos.' : 'Não foi possível entrar. Verifique a internet.');
@@ -179,7 +172,7 @@
   function push(parcial) {
     if (!CONFIG || !docRef) return Promise.resolve(false);
     const corpo = Object.assign({}, parcial, { atualizadoEm: new Date().toISOString() });
-    if (parcial && parcial.rows) publicar(parcial.rows);
+    if (parcial && (parcial.rows || parcial.pratItens || parcial.prat || parcial.mural)) publicar(parcial.rows);
     return docRef.set(corpo, { merge: true }).then(function () { return true; }, function () { return false; });
   }
   function onAlunos(cb) { alunosCb = cb; if (alunos) cb(alunos); }
@@ -211,5 +204,20 @@
     return db.collection('config').doc('equipe').set(corpo).then(function () { return true; }, function () { return false; });
   }
 
-  return { configured: configured, init: init, push: push, onAlunos: onAlunos, email: email, sair: sair, onEquipe: onEquipe, salvarEquipe: salvarEquipe, souAdmin: souAdmin };
+  /* A administradora cria o acesso de alguém: usa um app Firebase secundário para não derrubar a própria sessão. */
+  function criarAcesso(email, senha) {
+    if (!CONFIG) return Promise.resolve({ ok: false, erro: 'sem-config' });
+    return garantirFirebase().then(function () {
+      let secApp;
+      try { secApp = firebase.app('criarConta'); } catch (e) { secApp = firebase.initializeApp(CONFIG, 'criarConta'); }
+      const secAuth = secApp.auth();
+      return secAuth.createUserWithEmailAndPassword(email, senha).then(function () {
+        return secAuth.signOut().catch(function () {}).then(function () { return secApp.delete(); }).then(function () { return { ok: true }; });
+      }, function (err) {
+        return secApp.delete().catch(function () {}).then(function () { return { ok: false, erro: err && err.code }; });
+      });
+    }, function () { return { ok: false, erro: 'falha-carregar' }; });
+  }
+
+  return { configured: configured, definirPublico: definirPublico, criarAcesso: criarAcesso, init: init, push: push, onAlunos: onAlunos, email: email, sair: sair, onEquipe: onEquipe, salvarEquipe: salvarEquipe, souAdmin: souAdmin };
 });
