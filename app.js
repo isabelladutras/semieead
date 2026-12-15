@@ -1598,6 +1598,16 @@
     Promise.all(lidos).then(function (listas) {
       const rows = [].concat.apply([], listas).map(function (r, i) { return Object.assign({ id: 'a' + (i + 1) }, r); });
       if (!rows.length) { toast('Não encontrei linhas de aulas nesse arquivo'); return; }
+      /* Preencher "Disciplina a confirmar": se a planilha traz as mesmas aulas (curso, semestre, mês e datas), só troca o nome da disciplina. */
+      const chv = function (r) { return [r.curso, r.semestre, r.mes, String(r.datas || '').replace(/\s+/g, ' ')].map(function (x) { return L.norm ? L.norm(x) : String(x || '').toLowerCase().trim(); }).join('|'); };
+      const pend = S.rows.filter(function (r) { return /a confirmar/i.test(r.disciplina || ''); });
+      const mapaNovo = {}; rows.forEach(function (r) { if (!/a confirmar/i.test(r.disciplina || '')) mapaNovo[chv(r)] = r; });
+      const casam = pend.filter(function (r) { return mapaNovo[chv(r)]; });
+      if (casam.length && confirm('Encontrei ' + casam.length + ' aulas "Disciplina a confirmar" que esta planilha já preenche.\n\nOK = só preencher o nome das disciplinas (nada é duplicado, o resto fica como está)\nCancelar = ver as outras opções (adicionar ou substituir tudo)')) {
+        casam.forEach(function (r) { r.disciplina = mapaNovo[chv(r)].disciplina; });
+        persistir(); registrar('Preencheu disciplinas a confirmar pela planilha', casam.length + ' aulas'); render(); toast(casam.length + ' disciplinas preenchidas.');
+        return;
+      }
       const somar = S.rows.length && confirm('ADICIONAR as ' + rows.length + ' linhas importadas ao calendário atual (as ' + S.rows.length + ' linhas que já existem continuam)?\n\nOK = adicionar\nCancelar = ver a opção de substituir tudo');
       if (somar) { const base = Date.now().toString(36); S.rows = S.rows.concat(rows.map(function (r, i) { return Object.assign({}, r, { id: 'a' + base + i }); })); }
       else { if (!confirm('SUBSTITUIR as ' + S.rows.length + ' linhas atuais por ' + rows.length + ' linhas importadas? As atuais serão apagadas.')) return; S.rows = rows; }
@@ -2079,7 +2089,7 @@
     (S.pratItens || []).forEach(function (p) {
       if (!p.data) return;
       const st = (S.prat && S.prat[p.id]) || {};
-      base.push({ curso: 'Práticas EAD', semestre: p.semestre || '', mes: L.MESES[Number(p.data.slice(5, 7)) - 1].toUpperCase(), disciplina: P.curso ? p.tema + ' · ' + P.curso : p.tema, dia: L.DIAS[L.weekday(p.data)], datas: L.fmtBR(p.data), horario: p.hora || '', professor: st.prof || p.prof || '', sala: p.sala || '', obs: p.obs || '' });
+      base.push({ curso: 'Práticas EAD', mes: L.MESES[Number(p.data.slice(5, 7)) - 1].toUpperCase(), disciplina: p.tema + ' · Biomedicina e Farmácia', semestre: '', dia: L.DIAS[L.weekday(p.data)], datas: L.fmtBR(p.data), horario: p.hora || '', professor: st.prof || p.prof || '', sala: p.sala || '', obs: p.obs || '' });
     });
     return base;
   }
