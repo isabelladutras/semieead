@@ -77,7 +77,66 @@
   }
   const sevGrupo = function (g) { let s = ''; g.aulaIds.forEach(function (id) { if (D.sevAula[id] === 'erro') s = 'erro'; else if (D.sevAula[id] && !s) s = 'atencao'; }); return s; };
   const issuesFuturas = function (sev) { return D.issues.filter(function (i) { return i.fim >= HOJE && (!sev || i.sev === sev) && !S.ignorados[sigIssue(i)]; }); };
-  function persistir() { LS.set('rows', S.rows); LS.set('rowsBase', DATA.atualizado || ''); recalc(); }
+  /* Salva só as aulas que mudaram, em cima do que está no banco agora. Antes o calendário inteiro era
+     regravado a cada edição, e uma tela desatualizada podia trazer de volta aulas já excluídas. */
+  let rowsBanco = null;
+  function guardarRowsBanco(rows) { rowsBanco = Array.isArray(rows) ? rows.map(function (r) { return { id: r.id, j: JSON.stringify(r) }; }) : null; }
+  function idsUnicos(lista) { const v = {}; return lista.every(function (r) { if (!r.id || v[r.id]) return false; v[r.id] = 1; return true; }); }
+  function persistir() {
+    if (Sync.configured() && Sync.mudarRows && rowsBanco && idsUnicos(rowsBanco) && idsUnicos(S.rows)) {
+      const antes = {}, agora = {}, novas = [], mudadas = [];
+      rowsBanco.forEach(function (r) { antes[r.id] = r.j; });
+      S.rows.forEach(function (r) { agora[r.id] = 1; if (antes[r.id] === undefined) novas.push(r); else if (antes[r.id] !== JSON.stringify(r)) mudadas.push(r); });
+      const excluidas = rowsBanco.filter(function (r) { return !agora[r.id]; }).map(function (r) { return r.id; });
+      LS.setLocal('rows', S.rows);
+      Sync.mudarRows({ novas: novas, mudadas: mudadas, excluidas: excluidas }).then(function (ok) { if (!ok) toast('Não consegui salvar. Confira a internet e tente de novo.'); });
+    } else LS.set('rows', S.rows);
+    LS.set('rowsBase', DATA.atualizado || ''); recalc();
+  }
+
+  /* ---------- Aulas repetidas ----------
+     Repetida = mesmo curso, fase, mês e disciplina em mais de uma linha. Só são "certas" (podem sair num
+     clique) as linhas sem professor quando a outra tem professor, ou as linhas idênticas. O resto a pessoa decide. */
+  function chaveAula(a, semDisc) { return [L.norm(a.curso), a.fase, (a.datas[0] || '').slice(0, 4), a.mes || L.norm(a.mesTxt), semDisc ? '' : L.norm(a.disc)].join('|'); }
+  function aConfirmar(a) { return /a confirmar/i.test(a.disc); }
+  function acharRepetidas() {
+    const porChave = {}, porMes = {}, certas = [], decidir = [];
+    D.aulas.forEach(function (a) {
+      if (!a.datas.length) return;
+      (porChave[chaveAula(a)] = porChave[chaveAula(a)] || []).push(a);
+      (porMes[chaveAula(a, true)] = porMes[chaveAula(a, true)] || []).push(a);
+    });
+    const igual = function (x, y) { return x.datas.join() === y.datas.join() && x.ini === y.ini && x.fim === y.fim && x.prof === y.prof; };
+    Object.keys(porChave).forEach(function (k) {
+      const g = porChave[k]; if (g.length < 2) return;
+      const comProf = g.filter(function (a) { return a.prof; });
+      let resto = comProf.length ? comProf : g;
+      if (comProf.length) g.forEach(function (a) { if (!a.prof) certas.push({ sai: a, fica: comProf[0] }); });
+      const unicas = [];
+      resto.slice().sort(function (x, y) { return (y.obs ? 2 : 0) + (y.sala ? 1 : 0) - (x.obs ? 2 : 0) - (x.sala ? 1 : 0); }).forEach(function (a) {
+        const par = unicas.find(function (u) { return igual(u, a) && (!a.obs || a.obs === u.obs); });
+        if (par) certas.push({ sai: a, fica: par }); else unicas.push(a);
+      });
+      if (unicas.length > 1) decidir.push(unicas);
+    });
+    const saindo = new Set(certas.map(function (c) { return c.sai; }));
+    Object.keys(porMes).forEach(function (k) {
+      const g = porMes[k].filter(function (a) { return !saindo.has(a); });
+      if (g.length > 1 && g.some(aConfirmar) && !g.every(aConfirmar)) decidir.push(g);
+    });
+    return { certas: certas, decidir: decidir };
+  }
+  function linhaAula(a) { return esc(a.cursoCurto) + ' · Fase ' + a.fase + ' · ' + esc(a.disc) + ' · ' + esc(Array.from(new Set(a.datas)).map(L.fmtCurta).join(' e ')) + ' · ' + esc(a.prof || 'sem professor'); }
+  function blocoRepetidas() {
+    const R = acharRepetidas(); if (!R.certas.length && !R.decidir.length) return '';
+    return '<section class="bloco"><h2>Aulas repetidas</h2>' +
+      (R.certas.length ? '<p>' + plural(R.certas.length, 'linha repetida pode sair', 'linhas repetidas podem sair') + '. Fica sempre a que tem professor; se forem iguais, fica uma.</p><details><summary>Ver o que sai</summary><ul>' +
+        R.certas.map(function (c) { return '<li>' + linhaAula(c.sai) + '<br><small class="muted">Fica: ' + linhaAula(c.fica) + '</small></li>'; }).join('') + '</ul></details>' +
+        '<div class="acoes"><button type="button" class="btn primario" data-act="limpar-repetidas">Limpar ' + plural(R.certas.length, 'repetida', 'repetidas') + '</button></div>' : '') +
+      (R.decidir.length ? '<h3>Para você decidir</h3>' + R.decidir.map(function (g) {
+        return '<ul>' + g.map(function (a) { return '<li>' + linhaAula(a) + ' <button type="button" class="linkbtn" data-act="excluir-repetida" data-id="' + esc(a.id) + '">Excluir esta</button></li>'; }).join('') + '</ul>';
+      }).join('') : '') + '</section>';
+  }
 
   /* ---------- Registro de quem mudou o quê ---------- */
   function autorAtual() {
@@ -1086,7 +1145,7 @@
     return '<div class="topo"><div><h1>Conferência do calendário</h1><p>' + (itens.length ? plural(itens.length, 'aula precisa', 'aulas precisam') + ' de revisão' + (nErro ? ', ' + plural(nErro, 'com erro que muda a data ou o professor', 'com erros que mudam data ou professor') : '') + '.' : 'Nenhuma pendência' + (V.passado ? '' : ' nas datas de hoje em diante') + '.') + ' A conferência cruza dias da semana, meses, intervalo quinzenal, dias de live, horários e disponibilidade dos professores.</p></div>' +
       '<div class="acoes"><label class="check"><input type="checkbox" data-chg="passado"' + (V.passado ? ' checked' : '') + '> Incluir datas que já passaram' + (passadas ? ' (' + passadas + ')' : '') + '</label>' +
       '<label class="check"><input type="checkbox" data-chg="verIgnorados"' + (V.verIgnorados ? ' checked' : '') + '> Mostrar avisos já revisados' + (ignoradas ? ' (' + ignoradas + ')' : '') + '</label></div></div>' +
-      blocoPendencias() + '<div class="pend">' + (lista || '<div class="vazio">Tudo certo por aqui.</div>') + '</div>';
+      blocoRepetidas() + blocoPendencias() + '<div class="pend">' + (lista || '<div class="vazio">Tudo certo por aqui.</div>') + '</div>';
   }
 
   /* ---------- Rotina do mês ---------- */
@@ -1451,7 +1510,7 @@
       '<div class="corpo">' + (gs.length ? gs.map(cardGrupo).join('') : '<div class="vazio">Sem aulas neste dia.</div>') + '</div><footer><button type="button" class="btn" data-act="nova" data-iso="' + iso + '">Nova aula neste dia</button><button type="button" class="btn fim" data-act="fechar">Fechar</button></footer></div>');
   }
 
-  const SEMESTRES = ['1º Semestre', '2º Semestre'];
+  const SEMESTRES = ['1º Semestre', '2º Semestre', '3º Semestre', '4º Semestre'];
   function nomesCursos() { const s = new Set(D.cursos); Object.keys(L.CURSOS).forEach(function (k) { const n = L.CURSOS[k].nome; if (k !== 'estetica' && k !== 'educacao fisica') s.add(n); }); return Array.from(s).sort(function (a, b) { return a.localeCompare(b, 'pt-BR'); }); }
   const horaVal = function (m) { return m == null ? '' : L.pad(Math.floor(m / 60)) + ':' + L.pad(m % 60); };
 
@@ -1494,6 +1553,8 @@
     const obs = $('#e-obs') ? $('#e-obs').value.trim() : '';
     const dia = L.DIAS[L.weekday(d1)];
     if (novo) {
+      const nova = L.fromRows([{ curso: $('#e-curso').value, semestre: $('#e-sem').value, mes: mes, disciplina: disc, datas: datas, horario: horario }])[0];
+      if (D.aulas.some(function (a) { return chaveAula(a) === chaveAula(nova); }) && !confirm('Já existe uma aula de ' + disc + ' para ' + nova.curso + ', Fase ' + nova.fase + ', nesse mês.\n\nPara colocar professor, sala ou data, cancele e use "Editar aula" na que já existe.\n\nCriar outra mesmo assim?')) return;
       S.rows.push({ id: 'n' + Date.now().toString(36), curso: $('#e-curso').value, semestre: $('#e-sem').value, mes: mes, disciplina: disc, dia: dia, datas: datas, horario: horario, professor: prof, sala: sala, obs: obs });
     } else {
       const todos = $('#e-todos'), alvo = (todos && !todos.checked) ? [primary] : ids;
@@ -1615,10 +1676,15 @@
         persistir(); registrar('Preencheu disciplinas a confirmar pela planilha', casam.length + ' aulas'); render(); toast(casam.length + ' disciplinas preenchidas.');
         return;
       }
-      const somar = S.rows.length && confirm('ADICIONAR as ' + rows.length + ' linhas importadas ao calendário atual (as ' + S.rows.length + ' linhas que já existem continuam)?\n\nOK = adicionar\nCancelar = ver a opção de substituir tudo');
-      if (somar) { const base = Date.now().toString(36); S.rows = S.rows.concat(rows.map(function (r, i) { return Object.assign({}, r, { id: 'a' + base + i }); })); }
+      /* Nunca adiciona uma aula que o calendário já tem (mesmo curso, fase e mês, com a mesma disciplina ou as mesmas datas). */
+      const jaTem = {}; D.aulas.forEach(function (a) { jaTem[chaveAula(a)] = 1; jaTem[chaveAula(a, true) + a.datas.join()] = 1; });
+      const lidas = L.fromRows(rows), ineditas = rows.filter(function (r, i) { return !jaTem[chaveAula(lidas[i])] && !jaTem[chaveAula(lidas[i], true) + lidas[i].datas.join()]; });
+      const puladas = rows.length - ineditas.length;
+      const somar = S.rows.length && confirm('ADICIONAR ' + ineditas.length + ' aulas novas ao calendário atual (as ' + S.rows.length + ' linhas que já existem continuam)?' + (puladas ? '\n\n' + puladas + ' aulas da planilha já estão no calendário e serão ignoradas, para não duplicar.' : '') + '\n\nOK = adicionar\nCancelar = ver a opção de substituir tudo');
+      if (somar) { const base = Date.now().toString(36); S.rows = S.rows.concat(ineditas.map(function (r, i) { return Object.assign({}, r, { id: 'a' + base + i }); })); }
       else { if (!confirm('SUBSTITUIR as ' + S.rows.length + ' linhas atuais por ' + rows.length + ' linhas importadas? As atuais serão apagadas.')) return; S.rows = rows; }
-      persistir(); registrar('Importou planilha do calendário', rows.length + ' linhas'); render(); toast(rows.length + ' linhas importadas. Confira a aba Conferência.');
+      const nImp = somar ? ineditas.length : rows.length;
+      persistir(); registrar('Importou planilha do calendário', nImp + ' linhas'); render(); toast(nImp + ' linhas importadas. Confira a aba Conferência.');
     }).catch(function (e) { toast(e && e.message ? e.message : 'Não consegui ler o arquivo'); });
   }
   function lerMatriculas(file) {
@@ -1665,6 +1731,19 @@
     nova: function (el) { fecharDlg(); abrirEditar([], '', el.dataset.iso || ''); },
     editar: function (el) { abrirEditar(el.dataset.ids.split(','), el.dataset.primary); },
     'salvar-edicao': salvarEdicao,
+    'limpar-repetidas': function () {
+      const R = acharRepetidas(), sai = new Set(R.certas.map(function (c) { return c.sai.row; }));
+      if (!sai.size || !confirm('Excluir ' + plural(sai.size, 'linha repetida', 'linhas repetidas') + ' do calendário?\n\nAntes, um backup é baixado neste aparelho.')) return;
+      backup();
+      S.rows = S.rows.filter(function (r) { return !sai.has(r); }); persistir();
+      registrar('Limpou aulas repetidas', plural(sai.size, 'linha', 'linhas'));
+      render(); toast(plural(sai.size, 'linha repetida excluída', 'linhas repetidas excluídas'));
+    },
+    'excluir-repetida': function (el) {
+      const a = D.porId[el.dataset.id]; if (!a || !confirm('Excluir esta aula?\n\n' + a.curso + ' · Fase ' + a.fase + '\n' + a.disc + '\n' + a.datas.map(L.fmtBR).join(' e ') + '\n' + (a.prof || 'Sem professor'))) return;
+      S.rows = S.rows.filter(function (r) { return r !== a.row; }); persistir();
+      registrar('Excluiu aula', a.disc); render(); toast('Aula excluída');
+    },
     'excluir-aula': function () {
       const f = $('#form-edit'), ids = f.dataset.ids.split(','), todos = $('#e-todos'), alvo = (todos && !todos.checked) ? [f.dataset.primary] : ids;
       if (!confirm('Excluir ' + plural(alvo.length, 'linha', 'linhas') + ' do calendário?')) return;
@@ -2059,6 +2138,7 @@
   /* ---------- Sincronização entre navegadores (se configurada em sync-config.js) ---------- */
   function aplicarRemoto(dados) {
     let mudou = false;
+    guardarRowsBanco(dados.rows);
     CHAVES_SYNC.forEach(function (k) {
       if (dados[k] === undefined) return;
       S[k] = k === 'cfg' ? Object.assign({ assinatura: 'Coordenação Acadêmica — Polo 1740' }, dados[k]) : dados[k];

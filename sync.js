@@ -175,6 +175,21 @@
     if (parcial && (parcial.rows || parcial.pratItens || parcial.prat || parcial.mural)) publicar(parcial.rows);
     return docRef.set(corpo, { merge: true }).then(function () { return true; }, function () { return false; });
   }
+  /* Grava só as aulas que mudaram, lendo o calendário atual do banco dentro de uma transação. */
+  function mudarRows(dif) {
+    if (!CONFIG || !docRef || !db) return Promise.resolve(false);
+    const ref = docRef, copia = function (x) { return JSON.parse(JSON.stringify(x)); };
+    return db.runTransaction(function (t) {
+      return t.get(ref).then(function (snap) {
+        const mapa = {}, fora = {}, vistas = {};
+        dif.mudadas.concat(dif.novas).forEach(function (r) { mapa[r.id] = copia(r); });
+        dif.excluidas.forEach(function (id) { fora[id] = 1; });
+        const rows = ((snap.exists && snap.data().rows) || []).filter(function (r) { return !fora[r.id]; }).map(function (r) { vistas[r.id] = 1; return mapa[r.id] || r; });
+        dif.novas.forEach(function (r) { if (!vistas[r.id]) rows.push(mapa[r.id]); });
+        t.set(ref, { rows: rows, atualizadoEm: new Date().toISOString() }, { merge: true });
+      });
+    }).then(function () { return true; }, function () { return false; });
+  }
   function onAlunos(cb) { alunosCb = cb; if (alunos) cb(alunos); }
   function email() { return usuario && usuario.email || ''; }
   function sair() { if (auth) auth.signOut().then(function () { location.reload(); }); }
@@ -219,5 +234,5 @@
     }, function () { return { ok: false, erro: 'falha-carregar' }; });
   }
 
-  return { configured: configured, definirPublico: definirPublico, criarAcesso: criarAcesso, init: init, push: push, onAlunos: onAlunos, email: email, sair: sair, onEquipe: onEquipe, salvarEquipe: salvarEquipe, souAdmin: souAdmin };
+  return { configured: configured, definirPublico: definirPublico, criarAcesso: criarAcesso, init: init, push: push, mudarRows: mudarRows, onAlunos: onAlunos, email: email, sair: sair, onEquipe: onEquipe, salvarEquipe: salvarEquipe, souAdmin: souAdmin };
 });
