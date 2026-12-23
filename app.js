@@ -209,13 +209,19 @@
     }, 150);
   }
 
+  /* Etiqueta da fase, com as mesmas cores do painel dos alunos: azul = Fase 1, verde = Fase 2, roxo = Fase 3, laranja = Fase 4. */
+  const COR_FASE = { 1: '#1e88e5', 2: '#43a047', 3: '#8e44ad', 4: '#ef6c00' };
+  function fasesDe(g) { return (g.fases || []).slice().sort(); }
+  function chipsFase(g) {
+    return fasesDe(g).map(function (f) { return '<span class="chip fase" style="background:' + (COR_FASE[f] || '#455a64') + ';color:#fff">Fase ' + esc(f) + '</span>'; }).join('');
+  }
   function cardGrupo(g) {
     const sev = sevGrupo(g), cor = corProf(g.prof);
     return '<button type="button" class="gcard' + (g.prof ? '' : ' sem-prof') + '" style="--c:' + cor + '" data-act="grupo" data-key="' + esc(g.key) + '">' +
       '<span class="h">' + (g.ini != null ? esc(L.faixa(g.ini, g.fim)) : 'Sem horário') + (sev ? '<span class="badge ' + sev + ' flag">' + (sev === 'erro' ? 'Conferir' : 'Atenção') + '</span>' : '') + '</span>' +
       '<span class="d">' + esc(g.disc) + '</span>' +
       '<span class="cs">' + g.cursosCurto.map(function (c) { return '<span class="chip curso">' + esc(c) + '</span>'; }).join('') +
-      g.coortes.map(function (c) { return '<span class="chip coorte">' + esc(c) + '</span>'; }).join('') +
+      chipsFase(g) + g.coortes.map(function (c) { return '<span class="chip coorte">' + esc(c) + '</span>'; }).join('') +
       (g.sala ? '<span class="chip sala">' + esc(g.sala) + '</span>' : '') + '</span>' +
       '<span class="p"><i class="dot" style="--c:' + cor + '"></i>' + esc(g.prof || 'Sem professor') + '</span></button>';
   }
@@ -318,7 +324,7 @@
         '<span class="num">' + Number(d.slice(8)) + '</span>' +
         (provasDia.length ? '<span class="chip provas-mini">' + provasDia.length + ' prova(s)</span>' : '') +
         (materiaisDia.length ? '<span class="chip material-mini" title="Ver na aba Tarefas">' + materiaisDia.length + ' material</span>' : '') +
-        lista.slice(0, 3).map(function (g) { return '<span class="ch" style="--c:' + corProf(g.prof) + '" title="' + esc(g.disc + ' · ' + g.coortes.join(', ') + (g.sala ? ' · ' + g.sala : '')) + '">' + esc(L.hhmm(g.ini) + ' ' + juntarCursos(g.cursosCurto)) + ' <b class="mini-coorte">' + esc(g.coortes.join('/')) + '</b></span>'; }).join('') +
+        lista.slice(0, 3).map(function (g) { return '<span class="ch" style="--c:' + corProf(g.prof) + '" title="' + esc(g.disc + ' · Fase ' + fasesDe(g).join('/') + ' · ' + g.coortes.join(', ') + (g.sala ? ' · ' + g.sala : '')) + '"><b>F' + esc(fasesDe(g).join('/')) + '</b> ' + esc(L.hhmm(g.ini) + ' ' + juntarCursos(g.cursosCurto)) + ' <b class="mini-coorte">' + esc(g.coortes.join('/')) + '</b></span>'; }).join('') +
         (lista.length > 3 ? '<span class="mais">+' + (lista.length - 3) + '</span>' : '') +
         '<span class="pontos">' + lista.map(function (g) { return '<i style="--c:' + corProf(g.prof) + '"></i>'; }).join('') + '</span></button>';
     }
@@ -1122,7 +1128,7 @@
     const vistosGrupo = {};
     D.grupos.forEach(function (g) {
       if (vistosGrupo[g.key]) return;
-      const texto = L.norm([g.disc, g.cursos.join(' '), g.prof || '', g.sala || '', g.coortes.join(' ')].join(' '));
+      const texto = L.norm([g.disc, g.cursos.join(' '), g.prof || '', g.sala || '', g.coortes.join(' '), fasesDe(g).map(function (f) { return 'fase ' + f; }).join(' ')].join(' '));
       if (texto.indexOf(q) < 0) return;
       vistosGrupo[g.key] = 1;
       out.push({ tipo: 'Aula', titulo: g.disc, sub: juntarCursos(g.cursos) + ' · ' + L.fmtCurta(g.iso) + (g.prof ? ' · ' + g.prof : '') + (g.sala ? ' · ' + g.sala : ''), act: 'grupo', key: g.key });
@@ -1424,6 +1430,7 @@
       '<dt>Horário</dt><dd>' + (g.ini != null ? esc(L.faixa(g.ini, g.fim)) : 'A definir') + '</dd>' +
       '<dt>Professor</dt><dd>' + (g.prof ? '<i class="dot" style="--c:' + corProf(g.prof) + '"></i> ' + esc(g.prof) + (t ? ' · ' + esc(t) : ' · <span class="muted">sem telefone cadastrado</span>') : 'Sem professor definido') + '</dd>' +
       '<dt>Semestre</dt><dd>' + esc(a0.semestre) + ' · ' + esc(a0.mesTxt.toLowerCase()) + '</dd>' +
+      '<dt>Fase</dt><dd>' + chipsFase(g) + '</dd>' +
       '<dt>Turma (ingresso)</dt><dd>' + g.coortes.map(function (c) { return '<span class="chip coorte">' + esc(c) + '</span>'; }).join(' ') + '</dd>' +
       '<dt>Sala</dt><dd>' + (g.sala ? esc(g.sala) : '<span class="muted">Sem sala definida</span>') + '</dd>' +
       (g.obs ? '<dt>Observação</dt><dd>' + esc(g.obs) + ' <span class="muted small">(aparece pros alunos)</span></dd>' : '') +
