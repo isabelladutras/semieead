@@ -270,17 +270,88 @@
 
   /* Etiqueta da fase, com as mesmas cores do painel dos alunos: azul = Fase 1, verde = Fase 2, roxo = Fase 3, laranja = Fase 4. */
   const COR_FASE = { 1: '#1e88e5', 2: '#43a047', 3: '#8e44ad', 4: '#ef6c00' };
-  function fasesDe(g) { return (g.fases || []).slice().sort(); }
+  /* Práticas EAD juntam alunos de várias fases: nunca mostram fase nem turma de ingresso. */
+  function semFase(g) { return !!g.pratica || (g.cursos || []).every(function (c) { return L.norm(c) === 'praticas ead'; }); }
+  function fasesDe(g) { return semFase(g) ? [] : (g.fases || []).slice().sort(); }
+  function coortesDe(g) { return semFase(g) ? [] : g.coortes; }
   function chipsFase(g) {
     return fasesDe(g).map(function (f) { return '<span class="chip fase" style="background:' + (COR_FASE[f] || '#455a64') + ';color:#fff">Fase ' + esc(f) + '</span>'; }).join('');
   }
+
+  /* ---------- Práticas EAD no calendário + salas em uso ----------
+     As práticas continuam cadastradas só no menu Práticas EAD; aqui elas são lidas na hora e mostradas
+     junto com as aulas. Não entram em D.grupos, para não mexer em lembretes, conferência e carga dos professores. */
+  function horaPratica(txt) {
+    const m = /(\d{1,2})(?:\s*(?:h|:)\s*(\d{2})?)?\s*(?:às|as|a|até|-|–)\s*(\d{1,2})(?:\s*(?:h|:)\s*(\d{2})?)?/i.exec(String(txt || ''));
+    if (m) return { ini: Number(m[1]) * 60 + Number(m[2] || 0), fim: Number(m[3]) * 60 + Number(m[4] || 0) };
+    return L.parseHorario(txt) || { ini: null, fim: null };
+  }
+  function gruposPraticas() {
+    return (S.pratItens || []).filter(function (p) { return p.data; }).map(function (p) {
+      const h = horaPratica(p.hora), st = (S.prat && S.prat[p.id]) || {};
+      return { key: 'pratica|' + p.id, pratica: p.id, iso: p.data, ini: h.ini, fim: h.fim, disc: p.tema || 'Prática', prof: L.profCanon(st.prof || p.prof || ''), n: 1, cursos: ['Práticas EAD'], cursosCurto: ['Prática EAD'], aulaIds: [], fases: [], coortes: [], sala: p.sala || '', obs: p.obs || '' };
+    });
+  }
+  const ordemGrupo = function (a, b) { return a.iso < b.iso ? -1 : a.iso > b.iso ? 1 : ((a.ini || 0) - (b.ini || 0)); };
+  function gruposComPraticas() { return D.grupos.concat(gruposPraticas()).sort(ordemGrupo); }
+  const fimDe = function (x) { return x.fim != null ? x.fim : x.ini + L.DURACAO_PADRAO; };
+  const mesmoHorario = function (a, b) { return a.ini != null && b.ini != null && a.ini < fimDe(b) && b.ini < fimDe(a); };
+  /* Aula conjunta (mesma disciplina, mesmo horário) ocupa uma sala só, mesmo com vários cursos. */
+  function ocupacaoDoDia(iso, praticas) {
+    const usos = [];
+    D.aulas.forEach(function (a) {
+      if (a.datas.indexOf(iso) < 0) return;
+      const k = L.norm(a.disc).split(L.norm(a.curso)).join('').replace(/[^a-z0-9]+/g, ' ').trim();
+      let u = usos.find(function (x) { return x.k === k && (mesmoHorario(x, a) || (x.ini == null && a.ini == null)); });
+      if (!u) { u = { k: k, ini: a.ini, fim: a.fim, disc: a.disc, salas: [] }; usos.push(u); }
+      if (a.sala && u.salas.indexOf(a.sala) < 0) u.salas.push(a.sala);
+    });
+    (praticas || gruposPraticas()).forEach(function (g) { if (g.iso === iso) usos.push({ ini: g.ini, fim: g.fim, disc: g.disc, salas: g.sala ? [g.sala] : [], pratica: g.pratica }); });
+    const turnos = [['Manhã', 0, 720], ['Tarde', 720, 1080], ['Noite', 1080, 1440]].map(function (t) {
+      const l = usos.filter(function (u) { return u.ini != null && u.ini < t[2] && fimDe(u) > t[1]; });
+      const salas = Array.from(new Set([].concat.apply([], l.map(function (u) { return u.salas; })))).sort();
+      const semSala = l.filter(function (u) { return !u.salas.length; }).length;
+      return { nome: t[0], salas: salas, semSala: semSala, total: salas.length + semSala };
+    }).filter(function (t) { return t.total; });
+    const choques = [];
+    usos.forEach(function (x, i) { usos.slice(i + 1).forEach(function (y) {
+      const s = mesmoHorario(x, y) ? x.salas.filter(function (z) { return y.salas.indexOf(z) >= 0; }) : [];
+      if (s.length) choques.push({ iso: iso, sala: s.join(', '), x: x, y: y, pratica: x.pratica || y.pratica || '' });
+    }); });
+    return { turnos: turnos, max: turnos.reduce(function (m, t) { return Math.max(m, t.total); }, 0), choques: choques, semHora: usos.filter(function (u) { return u.ini == null; }).length };
+  }
+  function chipSalas(iso, praticas, curto) {
+    const o = ocupacaoDoDia(iso, praticas); if (!o.max) return '';
+    const n = L.SALAS.length, cheio = o.max > n || o.choques.length;
+    const dica = o.turnos.map(function (t) { return t.nome + ': ' + t.total + ' de ' + n; }).join(' · ') + (o.choques.length ? ' · Choque de sala' : '');
+    return '<span class="chip salas-uso"' + (cheio ? ' style="background:var(--erro);color:#fff"' : '') + ' title="' + esc(dica) + '">' + o.max + '/' + n + (curto ? '' : ' salas') + '</span>';
+  }
+  function resumoSalas(iso) {
+    const o = ocupacaoDoDia(iso), n = L.SALAS.length; if (!o.turnos.length && !o.semHora) return '';
+    return '<section class="bloco" style="margin-bottom:.8rem"><h2>Salas em uso</h2>' + o.turnos.map(function (t) {
+      const livres = L.SALAS.filter(function (s) { return t.salas.indexOf(s) < 0; });
+      return '<p style="margin:.35rem 0"><b>' + t.nome + ': ' + t.total + ' de ' + n + '</b>' + (t.salas.length ? ' · ' + esc(t.salas.join(', ')) : '') + (t.semSala ? ' · ' + t.semSala + ' sem sala definida' : '') +
+        '<br><small class="muted">' + (livres.length ? 'Ninguém marcado em: ' + esc(livres.join(', ')) : 'Nenhuma sala livre') + '</small></p>';
+    }).join('') + (o.semHora ? '<p class="muted small">' + plural(o.semHora, 'aula sem horário não entrou', 'aulas sem horário não entraram') + ' na conta.</p>' : '') +
+      (o.choques.length ? '<div class="alertas">' + o.choques.map(function (c) { return '<div class="erro"><b>Erro: </b>' + esc('"' + c.x.disc + '" e "' + c.y.disc + '" estão na mesma sala (' + c.sala + ') no mesmo horário') + '</div>'; }).join('') + '</div>' : '') + '</section>';
+  }
+  function choquesPraticas() {
+    const ps = gruposPraticas(), dias = Array.from(new Set(ps.filter(function (g) { return g.iso >= HOJE; }).map(function (g) { return g.iso; }))).sort();
+    return [].concat.apply([], dias.map(function (d) { return ocupacaoDoDia(d, ps).choques.filter(function (c) { return c.pratica; }); }));
+  }
+  function blocoChoquesPraticas() {
+    const l = choquesPraticas(); if (!l.length) return '';
+    return '<section class="bloco" style="margin-bottom:1.2rem"><h2>Práticas EAD com choque de sala</h2><ul class="itens">' + l.map(function (c) {
+      return '<li><span class="quando">' + esc(L.fmtCurta(c.iso)) + '</span><span class="t"><button type="button" class="linkbtn" data-act="editar-pratica" data-id="' + esc(c.pratica) + '">' + esc(c.sala) + '</button><small>' + esc('"' + c.x.disc + '" e "' + c.y.disc + '" no mesmo horário') + '</small></span></li>';
+    }).join('') + '</ul></section>';
+  }
   function cardGrupo(g) {
     const sev = sevGrupo(g), cor = corProf(g.prof);
-    return '<button type="button" class="gcard' + (g.prof ? '' : ' sem-prof') + '" style="--c:' + cor + '" data-act="grupo" data-key="' + esc(g.key) + '">' +
+    return '<button type="button" class="gcard' + (g.prof ? '' : ' sem-prof') + '" style="--c:' + cor + '" ' + (g.pratica ? 'data-act="editar-pratica" data-id="' + esc(g.pratica) + '"' : 'data-act="grupo" data-key="' + esc(g.key) + '"') + '>' +
       '<span class="h">' + (g.ini != null ? esc(L.faixa(g.ini, g.fim)) : 'Sem horário') + (sev ? '<span class="badge ' + sev + ' flag">' + (sev === 'erro' ? 'Conferir' : 'Atenção') + '</span>' : '') + '</span>' +
       '<span class="d">' + esc(g.disc) + '</span>' +
       '<span class="cs">' + g.cursosCurto.map(function (c) { return '<span class="chip curso">' + esc(c) + '</span>'; }).join('') +
-      chipsFase(g) + g.coortes.map(function (c) { return '<span class="chip coorte">' + esc(c) + '</span>'; }).join('') +
+      chipsFase(g) + coortesDe(g).map(function (c) { return '<span class="chip coorte">' + esc(c) + '</span>'; }).join('') +
       (g.sala ? '<span class="chip sala">' + esc(g.sala) + '</span>' : '') + '</span>' +
       '<span class="p"><i class="dot" style="--c:' + cor + '"></i>' + esc(g.prof || 'Sem professor') + '</span></button>';
   }
@@ -302,23 +373,25 @@
   function materiaisDoDia(dataISO) { return (S.afazeres || []).filter(function (t) { return t.origemMaterial && !t.feito && t.prazo === dataISO; }); }
   function viewSemana() {
     const ini = V.semana, fimSem = L.addDays(ini, 6);
-    const gs = D.grupos.filter(function (g) { return g.iso >= ini && g.iso <= fimSem; });
+    const todosG = gruposComPraticas(), pratsG = todosG.filter(function (g) { return g.pratica; });
+    const gs = todosG.filter(function (g) { return g.iso >= ini && g.iso <= fimSem; });
+    const nPrat = gs.filter(function (g) { return g.pratica; }).length, nAulas = gs.length - nPrat;
     const temDom = gs.some(function (g) { return L.weekday(g.iso) === 0; });
     const dias = Array.from({ length: temDom ? 7 : 6 }, function (_, i) { return L.addDays(ini, i); });
     const naSemana = dias.indexOf(HOJE) >= 0;
-    const hojeG = D.grupos.filter(function (g) { return g.iso === HOJE; });
+    const hojeG = todosG.filter(function (g) { return g.iso === HOJE; });
     const profs = new Set(gs.map(function (g) { return g.prof; }).filter(Boolean)).size;
-    let resumo = gs.length ? plural(gs.length, 'aula presencial', 'aulas presenciais') + ' com ' + plural(profs, 'professor', 'professores') + ' nesta semana.' : 'Nenhuma aula presencial nesta semana.';
+    let resumo = gs.length ? [nAulas ? plural(nAulas, 'aula presencial', 'aulas presenciais') : '', nPrat ? plural(nPrat, 'prática EAD', 'práticas EAD') : ''].filter(Boolean).join(' e ') + ' com ' + plural(profs, 'professor', 'professores') + ' nesta semana.' : 'Nenhuma aula presencial nesta semana.';
     if (naSemana) resumo = (hojeG.length ? 'Hoje: ' + plural(hojeG.length, 'aula', 'aulas') + '. ' : 'Hoje não há aula presencial. ') + resumo;
 
     let quadro;
     if (!gs.length) {
-      const prox = D.grupos.find(function (g) { return g.iso > fimSem; });
+      const prox = todosG.find(function (g) { return g.iso > fimSem; });
       quadro = '<div class="vazio">Sem aulas nesta semana.' + (prox ? ' A próxima é em ' + L.fmtLonga(prox.iso) + '. <button type="button" class="linkbtn" data-act="sem-ir" data-iso="' + prox.iso + '">Ir para essa semana</button>' : '') + '</div>';
     } else if (window.matchMedia('(max-width: 820px)').matches) {
       quadro = dias.filter(function (d) { return gs.some(function (g) { return g.iso === d; }) || provasDoDia(d).length; }).map(function (d) {
         const aulasDia = gs.filter(function (g) { return g.iso === d; }), provasDia = provasDoDia(d);
-        return '<section class="dia-lista' + (d === HOJE ? ' hoje' : '') + '"><h3>' + esc(cap(L.fmtLonga(d))) + (d === HOJE ? ' (hoje)' : '') +
+        return '<section class="dia-lista' + (d === HOJE ? ' hoje' : '') + '"><h3>' + esc(cap(L.fmtLonga(d))) + (d === HOJE ? ' (hoje)' : '') + ' ' + chipSalas(d, pratsG) +
           (provasDia.length ? ' <a href="#provas" class="chip provas" title="Ver na aba Provas">' + plural(provasDia.length, 'prova agendada', 'provas agendadas') + '</a>' : '') + '</h3>' +
           (aulasDia.length ? aulasDia.map(cardGrupo).join('') : (provasDia.length ? '<p class="muted small">Sem aula presencial nesse dia.</p>' : '')) + '</section>';
       }).join('');
@@ -327,7 +400,7 @@
       quadro = '<div class="board" style="--cols:' + dias.length + '"><div class="corner"></div>' +
         dias.map(function (d) {
           const provasDia = provasDoDia(d);
-          return '<div class="dh' + (d === HOJE ? ' hoje' : '') + '"><span>' + L.DIAS_CURTO[L.weekday(d)] + '</span><b>' + Number(d.slice(8)) + '</b>' +
+          return '<div class="dh' + (d === HOJE ? ' hoje' : '') + '" style="flex-wrap:wrap"><span>' + L.DIAS_CURTO[L.weekday(d)] + '</span><b>' + Number(d.slice(8)) + '</b>' + chipSalas(d, pratsG) +
             (provasDia.length ? '<a href="#provas" class="chip provas" title="' + provasDia.length + ' prova(s) agendada(s) — ver na aba Provas">' + provasDia.length + ' prova(s)</a>' : '') + '</div>';
         }).join('') +
         bandas.map(function (b) {
@@ -360,13 +433,13 @@
 
   /* ---------- Calendário ---------- */
   function gruposFiltrados() {
-    return D.grupos.filter(function (g) {
+    return gruposComPraticas().filter(function (g) {
       return (!V.fCurso || g.cursos.indexOf(V.fCurso) >= 0) && (!V.fProf || (V.fProf === '__sem' ? !g.prof : g.prof === V.fProf));
     });
   }
   function filtrosHtml() {
     return '<div class="filtros"><div><label for="f-curso">Curso</label><select id="f-curso" data-chg="fCurso"><option value="">Todos os cursos</option>' +
-      D.cursos.map(function (c) { return '<option' + (V.fCurso === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></div>' +
+      D.cursos.concat(D.cursos.indexOf('Práticas EAD') < 0 && (S.pratItens || []).length ? ['Práticas EAD'] : []).map(function (c) { return '<option' + (V.fCurso === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></div>' +
       '<div><label for="f-prof">Professor</label><select id="f-prof" data-chg="fProf"><option value="">Todos</option>' +
       D.profs.map(function (p) { return '<option value="' + esc(p) + '"' + (V.fProf === p ? ' selected' : '') + '>' + esc(p) + '</option>'; }).join('') +
       '<option value="__sem"' + (V.fProf === '__sem' ? ' selected' : '') + '>Sem professor</option></select></div></div>';
@@ -374,22 +447,22 @@
   function viewCalendario() {
     const p = V.mes.split('-').map(Number), primeiro = V.mes + '-01', inicio = L.mondayOf(primeiro);
     const total = Math.ceil(((L.weekday(primeiro) + 6) % 7 + L.ultimoDia(p[0], p[1])) / 7) * 7;
-    const gs = gruposFiltrados(), porDia = {}; gs.forEach(function (g) { (porDia[g.iso] = porDia[g.iso] || []).push(g); });
+    const gs = gruposFiltrados(), pratsG = gruposPraticas(), porDia = {}; gs.forEach(function (g) { (porDia[g.iso] = porDia[g.iso] || []).push(g); });
     const errosPorDia = {}; D.issues.forEach(function (i) { if (i.sev === 'erro') errosPorDia[i.iso] = 1; });
     let cel = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'].map(function (d) { return '<div class="cab">' + d + '</div>'; }).join('');
     for (let i = 0; i < total; i++) {
-      const d = L.addDays(inicio, i), lista = porDia[d] || [], dentro = d.slice(0, 7) === V.mes, provasDia = provasDoDia(d), materiaisDia = materiaisDoDia(d);
+      const d = L.addDays(inicio, i), lista = porDia[d] || [], visiveis = lista.filter(function (g) { return g.pratica; }).concat(lista.filter(function (g) { return !g.pratica; })).slice(0, 3).sort(ordemGrupo), dentro = d.slice(0, 7) === V.mes, provasDia = provasDoDia(d), materiaisDia = materiaisDoDia(d);
       cel += '<button type="button" class="dia' + (dentro ? '' : ' fora') + (d === HOJE ? ' hoje' : '') + (errosPorDia[d] ? ' issue' : '') + '" data-act="dia" data-iso="' + d + '" aria-label="' + esc(L.fmtLonga(d)) + ', ' + plural(lista.length, 'aula', 'aulas') + (provasDia.length ? ', ' + plural(provasDia.length, 'prova agendada', 'provas agendadas') : '') + (materiaisDia.length ? ', ' + plural(materiaisDia.length, 'pendência de material', 'pendências de material') : '') + '">' +
-        '<span class="num">' + Number(d.slice(8)) + '</span>' +
+        '<span style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:.2rem"><span class="num">' + Number(d.slice(8)) + '</span>' + chipSalas(d, pratsG, window.matchMedia('(max-width: 820px)').matches) + '</span>' +
         (provasDia.length ? '<span class="chip provas-mini">' + provasDia.length + ' prova(s)</span>' : '') +
         (materiaisDia.length ? '<span class="chip material-mini" title="Ver na aba Tarefas">' + materiaisDia.length + ' material</span>' : '') +
-        lista.slice(0, 3).map(function (g) { return '<span class="ch" style="--c:' + corProf(g.prof) + '" title="' + esc(g.disc + ' · Fase ' + fasesDe(g).join('/') + ' · ' + g.coortes.join(', ') + (g.sala ? ' · ' + g.sala : '')) + '"><b>F' + esc(fasesDe(g).join('/')) + '</b> ' + esc(L.hhmm(g.ini) + ' ' + juntarCursos(g.cursosCurto)) + ' <b class="mini-coorte">' + esc(g.coortes.join('/')) + '</b></span>'; }).join('') +
+        visiveis.map(function (g) { if (semFase(g)) return '<span class="ch" style="--c:' + corProf(g.prof) + '" title="' + esc('Prática EAD · ' + g.disc + (g.sala ? ' · ' + g.sala : ' · sem sala definida')) + '"><b>EAD</b> ' + esc((g.ini != null ? L.hhmm(g.ini) + ' ' : '') + g.disc) + '</span>'; return '<span class="ch" style="--c:' + corProf(g.prof) + '" title="' + esc(g.disc + ' · Fase ' + fasesDe(g).join('/') + ' · ' + g.coortes.join(', ') + (g.sala ? ' · ' + g.sala : '')) + '"><b>F' + esc(fasesDe(g).join('/')) + '</b> ' + esc(L.hhmm(g.ini) + ' ' + juntarCursos(g.cursosCurto)) + ' <b class="mini-coorte">' + esc(g.coortes.join('/')) + '</b></span>'; }).join('') +
         (lista.length > 3 ? '<span class="mais">+' + (lista.length - 3) + '</span>' : '') +
         '<span class="pontos">' + lista.map(function (g) { return '<i style="--c:' + corProf(g.prof) + '"></i>'; }).join('') + '</span></button>';
     }
     const usados = Array.from(new Set(gs.map(function (g) { return g.prof; })));
     const filtroTxt = (V.fCurso ? V.fCurso : '') + (V.fCurso && (V.fProf || V.fProf === '__sem') ? ' · ' : '') + (V.fProf === '__sem' ? 'Sem professor' : V.fProf || '');
-    return '<div class="topo mes-fixo"><div><h1>' + esc(nomeMes(V.mes)).replace(/^./, function (c) { return c.toUpperCase(); }) + (filtroTxt ? ' <small class="subt-filtro">— ' + esc(filtroTxt) + '</small>' : '') + '</h1><p>Cada cor é um professor. Toque em um dia para ver as aulas, avisar o professor ou ajustar.</p></div>' +
+    return '<div class="topo mes-fixo"><div><h1>' + esc(nomeMes(V.mes)).replace(/^./, function (c) { return c.toUpperCase(); }) + (filtroTxt ? ' <small class="subt-filtro">— ' + esc(filtroTxt) + '</small>' : '') + '</h1><p>Cada cor é um professor. Toque em um dia para ver as aulas e as salas. O número “2/' + L.SALAS.length + ' salas” é o máximo de salas em uso no mesmo turno, já com as Práticas EAD.</p></div>' +
       '<div class="acoes nav-sem"><button type="button" class="btn" data-act="mes-prev" aria-label="Mês anterior">‹</button><button type="button" class="btn" data-act="mes-hoje">Hoje</button><button type="button" class="btn" data-act="mes-next" aria-label="Próximo mês">›</button>' +
       '<button type="button" class="btn primario" data-act="nova">Nova aula</button></div></div>' +
       filtrosHtml() +
@@ -1145,7 +1218,7 @@
     return '<div class="topo"><div><h1>Conferência do calendário</h1><p>' + (itens.length ? plural(itens.length, 'aula precisa', 'aulas precisam') + ' de revisão' + (nErro ? ', ' + plural(nErro, 'com erro que muda a data ou o professor', 'com erros que mudam data ou professor') : '') + '.' : 'Nenhuma pendência' + (V.passado ? '' : ' nas datas de hoje em diante') + '.') + ' A conferência cruza dias da semana, meses, intervalo quinzenal, dias de live, horários e disponibilidade dos professores.</p></div>' +
       '<div class="acoes"><label class="check"><input type="checkbox" data-chg="passado"' + (V.passado ? ' checked' : '') + '> Incluir datas que já passaram' + (passadas ? ' (' + passadas + ')' : '') + '</label>' +
       '<label class="check"><input type="checkbox" data-chg="verIgnorados"' + (V.verIgnorados ? ' checked' : '') + '> Mostrar avisos já revisados' + (ignoradas ? ' (' + ignoradas + ')' : '') + '</label></div></div>' +
-      blocoRepetidas() + blocoPendencias() + '<div class="pend">' + (lista || '<div class="vazio">Tudo certo por aqui.</div>') + '</div>';
+      blocoRepetidas() + blocoChoquesPraticas() + blocoPendencias() + '<div class="pend">' + (lista || '<div class="vazio">Tudo certo por aqui.</div>') + '</div>';
   }
 
   /* ---------- Rotina do mês ---------- */
@@ -1187,7 +1260,7 @@
     const vistosGrupo = {};
     D.grupos.forEach(function (g) {
       if (vistosGrupo[g.key]) return;
-      const texto = L.norm([g.disc, g.cursos.join(' '), g.prof || '', g.sala || '', g.coortes.join(' '), fasesDe(g).map(function (f) { return 'fase ' + f; }).join(' ')].join(' '));
+      const texto = L.norm([g.disc, g.cursos.join(' '), g.prof || '', g.sala || '', coortesDe(g).join(' '), fasesDe(g).map(function (f) { return 'fase ' + f; }).join(' ')].join(' '));
       if (texto.indexOf(q) < 0) return;
       vistosGrupo[g.key] = 1;
       out.push({ tipo: 'Aula', titulo: g.disc, sub: juntarCursos(g.cursos) + ' · ' + L.fmtCurta(g.iso) + (g.prof ? ' · ' + g.prof : '') + (g.sala ? ' · ' + g.sala : ''), act: 'grupo', key: g.key });
@@ -1488,9 +1561,9 @@
       '<div class="corpo"><dl class="info"><dt>Encontros</dt><dd class="enc">' + a0.datas.map(function (d) { return '<span class="chip' + (d === g.iso ? ' atual' : '') + '">' + esc(L.DIAS_CURTO[L.weekday(d)] + ' ' + L.fmtCurta(d)) + '</span>'; }).join('') + '</dd>' +
       '<dt>Horário</dt><dd>' + (g.ini != null ? esc(L.faixa(g.ini, g.fim)) : 'A definir') + '</dd>' +
       '<dt>Professor</dt><dd>' + (g.prof ? '<i class="dot" style="--c:' + corProf(g.prof) + '"></i> ' + esc(g.prof) + (t ? ' · ' + esc(t) : ' · <span class="muted">sem telefone cadastrado</span>') : 'Sem professor definido') + '</dd>' +
-      '<dt>Semestre</dt><dd>' + esc(a0.semestre) + ' · ' + esc(a0.mesTxt.toLowerCase()) + '</dd>' +
+      (semFase(g) ? '<dt>Turma</dt><dd>Todas as fases</dd>' : '<dt>Semestre</dt><dd>' + esc(a0.semestre) + ' · ' + esc(a0.mesTxt.toLowerCase()) + '</dd>' +
       '<dt>Fase</dt><dd>' + chipsFase(g) + '</dd>' +
-      '<dt>Turma (ingresso)</dt><dd>' + g.coortes.map(function (c) { return '<span class="chip coorte">' + esc(c) + '</span>'; }).join(' ') + '</dd>' +
+      '<dt>Turma (ingresso)</dt><dd>' + g.coortes.map(function (c) { return '<span class="chip coorte">' + esc(c) + '</span>'; }).join(' ') + '</dd>') +
       '<dt>Sala</dt><dd>' + (g.sala ? esc(g.sala) : '<span class="muted">Sem sala definida</span>') + '</dd>' +
       (g.obs ? '<dt>Observação</dt><dd>' + esc(g.obs) + ' <span class="muted small">(aparece pros alunos)</span></dd>' : '') +
       '<dt>Materiais</dt><dd><a href="' + L.LINKS.portal + '" target="_blank" rel="noopener">Abrir portal de materiais</a> e procurar a disciplina</dd></dl>' +
@@ -1507,7 +1580,7 @@
   function abrirDia(iso) {
     const gs = gruposFiltrados().filter(function (g) { return g.iso === iso; });
     abrirDlg(cabDlg(esc(L.fmtLonga(iso).replace(/^./, function (c) { return c.toUpperCase(); })), plural(gs.length, 'aula', 'aulas')) +
-      '<div class="corpo">' + (gs.length ? gs.map(cardGrupo).join('') : '<div class="vazio">Sem aulas neste dia.</div>') + '</div><footer><button type="button" class="btn" data-act="nova" data-iso="' + iso + '">Nova aula neste dia</button><button type="button" class="btn fim" data-act="fechar">Fechar</button></footer></div>');
+      '<div class="corpo">' + resumoSalas(iso) + (gs.length ? '<div class="dia-lista">' + gs.map(cardGrupo).join('') + '</div>' : '<div class="vazio">Sem aulas neste dia.</div>') + '</div><footer><button type="button" class="btn" data-act="nova" data-iso="' + iso + '">Nova aula neste dia</button><button type="button" class="btn fim" data-act="fechar">Fechar</button></footer></div>');
   }
 
   const SEMESTRES = ['1º Semestre', '2º Semestre', '3º Semestre', '4º Semestre'];
